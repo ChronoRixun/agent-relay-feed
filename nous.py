@@ -25,6 +25,8 @@ LEDGER = "nous-ledger.jsonl"
 # Kimi model alias -> Nous model id, reasoning efforts it accepts, and fallback prices in USD per
 # token (prompt, cached prompt read, completion) used only if the live price list is unreachable.
 # `context` is the model's context window when it is smaller than the usual 1048576 tokens.
+# `free` marks a no-cost promotion. Its fallback prices are the paid model's, so that when the live
+# list cannot be read its spend is over-counted, never missed, and the spend caps still hold.
 MODELS = {
     "nous/deepseek-v4-pro": dict(id="deepseek/deepseek-v4-pro", efforts=["high", "xhigh"],
                                  prices=(0.94e-6, 0.08e-6, 1.89e-6)),
@@ -38,6 +40,8 @@ MODELS = {
                                prices=(0.15e-6, 0.016e-6, 0.47e-6)),
     "nous/qwen4-max": dict(id="qwen/qwen4-max", efforts=["low", "high", "xhigh"], context=1000000,
                            prices=(1.425e-6, 0.0713e-6, 4.275e-6)),
+    "nous/qwen4-max-free": dict(id="qwen/qwen4-max:free", efforts=["low", "high", "xhigh"], context=1000000,
+                                free=True, prices=(1.425e-6, 0.0713e-6, 4.275e-6)),
     "nous/glm-5.3": dict(id="z-ai/glm-5.3", efforts=["low", "high", "max"],
                          prices=(0.91e-6, 0.169e-6, 2.86e-6)),
     "nous/glm-5.3-flash": dict(id="z-ai/glm-5.3-flash", efforts=["low", "high", "max"],
@@ -108,6 +112,16 @@ def live_prices(model_ids, fetch=None, timeout=15):
             if all(math.isfinite(v) and v >= 0 for v in (prompt, cached, completion)):
                 out[m["id"]] = (prompt, cached, completion)
     return out
+
+
+def free_now(alias, fetch=None):
+    """Whether a model marked free costs nothing right now, by the Portal's live price list.
+    Unknown (the list cannot be read, or the model is gone from it) counts as not free."""
+    m = MODELS.get(alias) or {}
+    if not m.get("free"):
+        return False
+    live = live_prices({m["id"]}, fetch).get(m["id"])
+    return live is not None and not any(live)
 
 
 def prices_for(alias, fetch=None):

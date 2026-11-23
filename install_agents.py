@@ -57,6 +57,10 @@ SPECS = [
     dict(name="nous-qwen-max", profile="nous-qwen-max",
          about="Qwen4 Max: Alibaba's flagship Qwen model, about nine times Qwen3.8 Flash's price; harder coding, "
                "longer tasks and second opinions from another family where the Flash models fall short."),
+    dict(name="nous-qwen-max-free", profile="nous-qwen-max-free",
+         about="Qwen4 Max, free promotion: the same model as nous-qwen-max at no cost while Nous Portal's promotion "
+               "lasts. Prefer it to nous-qwen-max while it is free; it stops working, or starts costing, when the "
+               "promotion ends."),
     dict(name="nous-glm", profile="nous-glm",
          about="Z.ai GLM 5.3: capable long-horizon coding model; a different-family second opinion on "
                "implementation work."),

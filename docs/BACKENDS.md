@@ -39,7 +39,7 @@ tools.
 ## Models from Nous Portal
 
 [Nous Portal](https://portal.nousresearch.com/models) sells access to many model families through one
-OpenAI-compatible API, billed to Nous credits. Nine of them are profiles here, each run by the Kimi CLI:
+OpenAI-compatible API, billed to Nous credits. Ten of them are profiles here, each run by the Kimi CLI:
 
 | Profile | Model | Suited to |
 |---|---|---|
@@ -49,6 +49,7 @@ OpenAI-compatible API, billed to Nous credits. Nine of them are profiles here, e
 | `nous-mimo-flash` | Xiaomi MiMo V2.6 Flash | cheap chores and quick reads of large inputs |
 | `nous-qwen-flash` | Qwen3.8 Flash | cheap routine coding, a quick look from another family |
 | `nous-qwen-max` | Qwen4 Max | harder coding and second opinions from another family |
+| `nous-qwen-max-free` | Qwen4 Max (free promotion) | the same, at no cost while the promotion lasts |
 | `nous-glm` | Z.ai GLM 5.3 | long-horizon coding, a different-family opinion |
 | `nous-glm-flash` | Z.ai GLM 5.3 Flash | cheap routine coding and chores |
 | `nous-gemini-argon` | Google Gemini 4 Argon | reviews of plans, diffs and conclusions (the expensive tier) |
@@ -61,7 +62,7 @@ continue in the same Kimi home.
 
 Spend is measured, not guessed: the Kimi CLI records the tokens of every model call in its session files, and the
 runner prices them with the Portal's live per-token prices (read from its public model list when the job starts,
-including the cheaper cached-input price). It checks every 5 seconds and stops the job when it passes its cap, which is
+including the cheaper cached-input price). A free promotion such as `nous-qwen-max-free` is metered the same way at its live price of $0, so it adds nothing to the month; the monthly budget does not stop it while the live price list says it is free. If that list cannot be read, it is counted at the paid model's prices. It checks every 5 seconds and stops the job when it passes its cap, which is
 `nous_max_usd_per_job` (default $3) unless `--max-usd` sets another; a job can end slightly over the cap by the cost of
 its last model call. Finished jobs go into `nous-ledger.jsonl`, `board`, the feed and the digest show the month's
 total, and with `nous_monthly_usd` set, `run` refuses new Nous jobs once the month's spend reaches it. Like the other
@@ -127,7 +128,7 @@ Tests make no real API calls. Claude API jobs are never resumed automatically an
 
 ## The relay agents
 
-All twenty-eight relay variants come from one template:
+All twenty-nine relay variants come from one template:
 
 | Agent tool name | Delegate profile | Effort |
 |---|---|---|
@@ -156,6 +157,7 @@ All twenty-eight relay variants come from one template:
 | `nous-mimo-flash` | `nous-mimo-flash` | default |
 | `nous-qwen-flash` | `nous-qwen-flash` | default |
 | `nous-qwen-max` | `nous-qwen-max` | high |
+| `nous-qwen-max-free` | `nous-qwen-max-free` | high |
 | `nous-glm` | `nous-glm` | high |
 | `nous-glm-flash` | `nous-glm-flash` | high |
 | `nous-gemini-argon` | `nous-gemini-argon` | high |

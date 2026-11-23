@@ -176,6 +176,22 @@ class NousRunTests(unittest.TestCase):
             self.run_job(approved='Sam')
         self.assertEqual(self.spawned, [])
 
+    def test_a_free_promotion_is_not_stopped_by_a_used_up_month_while_it_is_free(self):
+        (self.td / N.LEDGER).write_text(json.dumps(dict(end=time.time(), total_cost_usd=25.5)) + '\n', encoding='utf-8')
+        free_id = N.MODELS['nous/qwen4-max-free']['id']
+        with patch.object(N, 'live_prices', return_value={free_id: (0.0, 0.0, 0.0)}):
+            _jd, meta = self.run_job(profile='nous-qwen-max-free')
+        self.assertEqual(meta['prices'], [0.0, 0.0, 0.0])
+        self.assertEqual(meta['max_usd'], 3.0)                      # still capped, in case the price changes
+        for live in ({free_id: (1e-6, 0.0, 2e-6)}, {}):             # the promotion ended, or the list is unreadable
+            with self.subTest(live=live), patch.object(N, 'live_prices', return_value=live), \
+                 self.assertRaises(SystemExit) as stop:
+                self.run_job(profile='nous-qwen-max-free')
+            self.assertIn('budget', str(stop.exception))
+        with patch.object(N, 'live_prices', return_value={}):     # unreadable list: counted at the paid prices
+            self.assertEqual(N.prices_for('nous/qwen4-max-free'), list(N.MODELS['nous/qwen4-max']['prices']))
+        self.assertFalse(N.free_now('nous/qwen4-max'))              # a paid model is never free
+
     def test_spend_is_measured_against_the_baseline_and_recorded(self):
         jd, meta = self.run_job()
         home = meta['kimi_home']

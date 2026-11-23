@@ -100,6 +100,8 @@ PROFILES = {
                             label="Qwen3.8 Flash (Nous)"),
     "nous-qwen-max": dict(backend="kimi", provider="nous", model="nous/qwen4-max", effort="high",
                           label="Qwen4 Max (Nous)"),
+    "nous-qwen-max-free": dict(backend="kimi", provider="nous", model="nous/qwen4-max-free", effort="high",
+                               label="Qwen4 Max free promo (Nous)"),
     "nous-glm": dict(backend="kimi", provider="nous", model="nous/glm-5.3", effort="high",
                      label="GLM 5.3 (Nous)"),
     "nous-glm-flash": dict(backend="kimi", provider="nous", model="nous/glm-5.3-flash", effort="high",
@@ -1242,7 +1244,8 @@ def cmd_run(args):
         except RuntimeError as e:
             sys.exit(f"error: {e}")
         budget, spent = CONFIG["nous_monthly_usd"], nous.month_spend(DELEGATE_ROOT)
-        if budget and spent >= budget:
+        # a free promotion costs nothing, so a used-up month does not stop it while it is still free
+        if budget and spent >= budget and not nous.free_now(prof["model"]):
             sys.exit(f"error: Nous Portal spend this month is ${spent:.2f}, at or over the ${budget:g} budget "
                      "(config key nous_monthly_usd); not starting")
     elif args.approved or args.max_usd is not None:
