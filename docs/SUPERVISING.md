@@ -21,6 +21,8 @@ python delegate.py run gpt-sol-med --name "Port settings screen" --prompt-file b
 - The bridge adds the shared rules itself (stages, messages, result block, slots, the capture command), so briefs can
   shrink to the task.
 - When several workers share a codebase, give each its own files and tell them about each other.
+- If a report or other output belongs outside the working directory, add that folder with `--add-dir`; otherwise the
+  worker can only write it inside the working directory.
 - Pick the backend for the work and the bill: [BACKENDS](BACKENDS.md). Claude API runs need the owner's approval for each
   run, Nous runs have a per-job cap.
 

@@ -76,8 +76,11 @@ For a manual install use `gpt-sol-high` instead of the plugin-prefixed name.
 
 Give each relay a self-contained brief: goal, working directory, relevant paths and evidence, permitted changes,
 constraints, and the final report you want. The relay writes your instructions verbatim into
-`~/.claude/delegate/inbox/`, starts the job, waits until it ends, and returns the result unchanged. Send follow-ups to
-the same relay to resume its external session. A session that supervises many agents can also skip the relay and run
+`~/.claude/delegate/inbox/`, starts the job, waits until it ends, and returns the result unchanged. It waits in the
+foreground and replies once, when the job has finished, so the caller hears from it only then. Its reply starts with the
+bridge's own checks (the verdict, every `FLAG:` line, the recorded approval and any temp files left), then the result.
+To have a report or other output written outside the working directory, name that folder in the brief: the relay passes
+it with `--add-dir`. Send follow-ups to the same relay to resume its external session. A session that supervises many agents can also skip the relay and run
 the commands directly; see [SUPERVISING](SUPERVISING.md).
 
 ## Uninstalling

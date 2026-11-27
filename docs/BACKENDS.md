@@ -29,6 +29,11 @@ A sandboxed Codex worker cannot write the lease file, so its runner takes and re
 ([SLOTS](SLOTS.md)). On Windows, sandboxed Codex jobs remove WindowsApps entries from their child PATH to avoid Store
 shell alias failures.
 
+The Codex Windows sandbox runs commands under a restricted token, and some tools cannot start under it. MSYS2 and
+Cygwin shells are one: their bash fails while creating its signal pipe (Win32 error 5), so builds that need MSYS2 fail
+in `read` and `write` mode. This is a limit of the sandbox, not something the bridge can lift. Give such work to a
+Codex job in `full` mode (only when the owner allows unsandboxed work), or to a Kimi or Claude API worker.
+
 ## Kimi
 
 Install the Kimi CLI and sign in, following your distribution's instructions. Kimi is discovered from `kimi` on PATH;
@@ -74,6 +79,11 @@ Install Claude Code, create an API key in the [Claude Console](https://platform.
 workspace spend limit there. Save only the key on one line to `~/.claude/delegate/anthropic-api-key.txt` (Windows:
 `%USERPROFILE%/.claude/delegate/anthropic-api-key.txt`). Restrict access to the file. The relay never creates it;
 `claude_api_key_file` in local config overrides its path. `DELEGATE_CLAUDE` selects the CLI executable.
+
+Before a Claude API job is created, `run` checks that the Claude CLI can be found and started (`claude --version`, run
+without any credentials) and refuses with the fix if not. The CLI version is recorded with the job. Whether a model
+needs a newer CLI is only known when the job runs; if it fails for that reason, its report adds a `FIX:` line saying
+to update Claude Code. Each report also shows `APPROVAL RECORDED: <the approval note>`.
 
 The owner must approve **each specific run, including follow-ups**. Relay agents copy that approval note into
 `--approved`; they must never invent approval.

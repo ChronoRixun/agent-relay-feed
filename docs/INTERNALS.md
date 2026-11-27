@@ -9,7 +9,8 @@ How the bridge works under the commands. None of this is needed to use it.
 `~/.claude/delegate/agents/<profile>/` contains `progress/<job_id>.md`, `activity/<job_id>.log`,
 `reports/<job_id>.md` and `latest-report.md`. `~/.claude/delegate/jobs/<job_id>/` contains the prompt, metadata,
 command, events, stderr, result and status, plus `journal.jsonl` (stages, questions, answers and the final state),
-`result.json` (the result block and its checked claims) and, for `bg` jobs, `output.log`. The high-effort Sol relay uses
+`result.json` (the result block and its checked claims), `tmp/` (the worker's own temp folder) and, for `bg` jobs,
+`output.log`. The high-effort Sol relay uses
 the `gpt-sol-med` folder because that is its delegate profile. `DELEGATE_JOBS_DIR` and `DELEGATE_AGENTS_DIR` can
 override the two storage roots.
 

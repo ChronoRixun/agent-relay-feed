@@ -6,6 +6,7 @@ import contextlib
 import math
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -71,6 +72,39 @@ def find_claude():
     return [exe]
 
 
+UPDATE_FIX = ("Fix: ask the owner to run `claude update` (or reinstall Claude Code), or set DELEGATE_CLAUDE "
+              "to the claude executable, then start the job again.")
+
+
+def preflight(timeout=30):
+    """Check before a job is created that the Claude CLI can be found and started; return its
+    version. The check runs `claude --version` without any credentials in its environment."""
+    try:
+        cmd = find_claude()
+    except RuntimeError as e:
+        raise RuntimeError(f"{e}. {UPDATE_FIX}") from None
+    env = {n: v for n, v in os.environ.items() if not n.upper().startswith(('ANTHROPIC_', 'CLAUDE_CODE_'))}
+    env['DISABLE_AUTOUPDATER'] = '1'
+    kw = dict(creationflags=0x08000000) if os.name == 'nt' else {}
+    try:
+        p = subprocess.run([*cmd, '--version'], capture_output=True, text=True, timeout=timeout, env=env,
+                           stdin=subprocess.DEVNULL, **kw)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise RuntimeError(f"the Claude CLI did not start ({' '.join(cmd)}): {e}. {UPDATE_FIX}") from None
+    if p.returncode:
+        said = ' '.join((p.stderr or p.stdout or '').split())[:300]
+        raise RuntimeError(f"the Claude CLI failed to start ({' '.join(cmd)}, exit {p.returncode}): {said}. "
+                           f"{UPDATE_FIX}")
+    m = re.search(r"\b\d+\.\d+\.\d+\b", p.stdout or '')
+    return m.group(0) if m else 'unknown'
+
+
+def needs_update(errors):
+    """Whether a failed job's errors say the installed Claude Code is too old for its model."""
+    text = ' '.join(str(e) for e in errors or []).lower()
+    return 'does not support this model' in text or 'or newer required' in text or 'newer version' in text
+
+
 def build_cmd(meta, jd, config):
     selected = {name: config['claude_api_mcp_servers'][name]
                 for name in config['claude_api_mcp_allow']
@@ -125,6 +159,9 @@ def run(meta, jd, config, root, status, save_status, kill_tree, cancel_requested
         seen_assistant = False
         (jd / 'command.json').write_text(redact(json.dumps(cmd, indent=2), key), encoding='utf-8')
         env = child_env(key, home, meta['effort'])
+        temp = jd / 'tmp'       # the job's own temp folder (delegate.TEMP_DIR)
+        temp.mkdir(parents=True, exist_ok=True)
+        env.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
         kw = dict(creationflags=0x08000000) if os.name == 'nt' else dict(start_new_session=True)
         with open(jd / 'prompt.md', 'rb') as prompt:
             proc = subprocess.Popen(cmd, stdin=prompt, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

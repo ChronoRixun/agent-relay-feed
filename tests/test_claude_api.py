@@ -26,6 +26,9 @@ import json, os, sys, time
 from pathlib import Path
 def emit(data):
     print(json.dumps(data), flush=True)
+if sys.argv[1:] == ['--version']:     # the preflight: no key, no credentials
+    assert not any(n.startswith(('ANTHROPIC_', 'CLAUDE_CODE_')) for n in os.environ), sorted(os.environ)
+    print('2.1.332 (Claude Code)'); sys.exit(0)
 prompt = sys.stdin.read()
 case = os.environ.get('FAKE_CASE', 'success')
 key = os.environ['ANTHROPIC_API_KEY']
@@ -77,6 +80,8 @@ class ClaudeApiTests(unittest.TestCase):
         self.patches.enter_context(patch.object(D, 'JOBS_ROOT', self.storage / 'jobs'))
         self.patches.enter_context(patch.object(D, 'AGENTS_ROOT', self.storage / 'agents'))
         self.patches.enter_context(patch.dict(D.CONFIG, self.config))
+        # the CLI check runs a real process; these tests replace Popen, and test_cli_end_to_end runs the real check
+        self.patches.enter_context(patch.object(A, 'preflight', return_value='2.1.332'))
         self.patches.enter_context(patch.dict(os.environ, DELEGATE_CLAUDE=str(self.cli),
             ANTHROPIC_AUTH_TOKEN='fake-token', ANTHROPIC_PROFILE='fake-profile',
             CLAUDE_CODE_OAUTH_TOKEN='fake-oauth', CLAUDE_CODE_USE_BEDROCK='1',
@@ -348,3 +353,48 @@ class FindClaudeNpmLayoutTests(__import__('unittest').TestCase):
             with mock.patch.dict(os.environ, {'DELEGATE_CLAUDE': str(shim)}), \
                  mock.patch.object(shutil, 'which', return_value='C:/node/node.exe'):
                 self.assertEqual(claude_api.find_claude(), ['C:/node/node.exe', str(pkg / 'cli.js')])
+
+
+class PreflightTests(unittest.TestCase):
+    """The Claude CLI is checked before a job is created, with the fix in the error."""
+
+    def test_version_is_read_without_credentials(self):
+        with temporary_directory() as td:
+            cli = Path(td) / 'fake_claude.py'
+            cli.write_text(FAKE_CLI, encoding='utf-8')
+            with patch.dict(os.environ, {'DELEGATE_CLAUDE': str(cli), 'ANTHROPIC_API_KEY': 'must-not-be-passed',
+                                              'CLAUDE_CODE_OAUTH_TOKEN': 'nor-this'}):
+                self.assertEqual(A.preflight(), '2.1.332')
+
+    def test_missing_or_broken_cli_is_refused_with_the_fix(self):
+        with temporary_directory() as td:
+            with patch.dict(os.environ, {'DELEGATE_CLAUDE': str(Path(td) / 'nothing-here.exe')}), \
+                 self.assertRaises(RuntimeError) as err:
+                A.preflight()
+            self.assertIn('claude update', str(err.exception))
+            broken = Path(td) / 'broken_claude.py'
+            broken.write_text('import sys\nsys.stderr.write("Error: cannot find module cli.js")\nsys.exit(3)\n',
+                              encoding='utf-8')
+            with patch.dict(os.environ, {'DELEGATE_CLAUDE': str(broken)}), self.assertRaises(RuntimeError) as err:
+                A.preflight()
+            self.assertIn('exit 3', str(err.exception))
+            self.assertIn('cannot find module cli.js', str(err.exception))
+            self.assertIn('claude update', str(err.exception))
+
+    def test_run_refuses_before_creating_a_job(self):
+        with temporary_directory() as td, \
+             patch.multiple(D, JOBS_ROOT=Path(td) / 'jobs', AGENTS_ROOT=Path(td) / 'agents', DELEGATE_ROOT=Path(td)), \
+             patch.object(A, 'read_key', return_value='k'), \
+             patch.object(A, 'preflight', side_effect=RuntimeError('Claude npm shim has no cli.js/node. Fix: ...')), \
+             self.assertRaises(SystemExit) as stop:
+            brief = Path(td) / 'b.md'
+            brief.write_text('task body', encoding='utf-8')
+            D.cmd_run(argparse.Namespace(profile='claude-api-haiku', prompt_file=str(brief), cwd=td, mode='read',
+                                         preamble=[], effort=None, add_dir=[], resume=None, wait=0, max_minutes=5,
+                                         approved='Owner / now / test', max_usd=None, name=None, after=None, after_ok=False))
+        self.assertIn('npm shim', str(stop.exception))
+        self.assertFalse((Path(td) / 'jobs').exists())
+
+    def test_too_old_cli_gets_the_update_hint_in_the_report(self):
+        self.assertTrue(A.needs_update(['Claude Code 2.0.50 does not support this model; 2.1.280 or newer required']))
+        self.assertFalse(A.needs_update(['connection reset']))

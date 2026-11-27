@@ -40,6 +40,9 @@ python delegate.py cancel <job_id>
   in the background: keep calling `wait` rather than starting a duplicate. When calling through Claude's Bash tool,
   give the tool a timeout of 600000 milliseconds. `run ... --wait 0` returns at once.
 - Jobs have a default time limit of 180 minutes (`--max-minutes N`).
+- Each worker gets a temp folder of its own: `TEMP`, `TMP` and `TMPDIR` point to `tmp` in its job folder, so it can
+  delete its own scratch files. Whatever it leaves there is listed as `TEMP LEFT: <files> (<size>) in <folder>` in its
+  report. A Codex job in `read` mode keeps the usual temp folder, because its sandbox could not write the job's.
 - `--name "Trace the crash"` gives a job a readable title; it is what the board, the feed and alerts show.
 - `--preamble FILE` prepends a brief or role file and may be repeated. `--add-dir DIR` adds permitted write
   directories and may be repeated. `--prompt-file -` reads stdin. `--effort VALUE` overrides the profile default.
@@ -60,7 +63,8 @@ Code subagents show a stage too if their brief tells them to run the same comman
 from a read-only sandbox is in [INTERNALS](INTERNALS.md#how-stages-and-commands-are-read).)
 
 `board` is the cheap answer to "how is it going?": running relay jobs and Claude Code subagents on one line each, then
-queued jobs, slots, spend and recent outcomes. It also lists subagents cut off by a connection error, with the step
+queued jobs, slots, spend and recent outcomes. A finished job with flagged claims lists up to three `FLAG:` lines
+under it, with the `status` command for the rest. It also lists subagents cut off by a connection error, with the step
 that resumes them ([FEED](FEED.md#claude-code-subagents)).
 
 ## One wake-up per outcome

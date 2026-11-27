@@ -168,6 +168,9 @@ CODEX_WAIT_RULES = ("How to run the commands above that wait (ask, and lease if 
                     "inside that same script. Do not return to check on it, call `wait`, or write status "
                     "messages while it runs. If your tools are not shaped like this, just give the command "
                     "the longest timeout they allow.")
+TEMP_RULES = ("Temporary files: TEMP and TMP point to {path}, a folder of this job's own. Put scratch files "
+              "there and delete what you no longer need before you finish; whatever is left is listed in your "
+              "job's report.\n")
 PROGRESS_RULES = ("Progress notes file: {path}\n"
                   "Append a short timestamped note there after each significant finding or "
                   "decision: what you learned and what is next.{read_note}")
@@ -242,6 +245,42 @@ def write_roots(jd, meta):
     if meta.get("backend") == "kimi":
         roots += [meta.get("kimi_home") or "", os.environ.get("KIMI_CODE_HOME") or str(HOME / ".kimi-code")]
     return [str(r) for r in roots if r]
+
+
+TEMP_DIR = "tmp"
+
+
+def uses_job_temp(meta):
+    """Whether the worker's TEMP points into its job folder. Not for a read-only Codex job: its
+    sandbox cannot write there, and redirecting TEMP must not take away a place it can write."""
+    return not (meta.get("backend") == "codex" and meta.get("mode") == "read")
+
+
+def job_temp(jd):
+    """The job's own temp folder, so a worker can clean up after itself and what it leaves is in one place."""
+    folder = Path(jd) / TEMP_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def with_job_temp(env, jd, meta):
+    if uses_job_temp(meta):
+        folder = str(job_temp(jd))
+        env.update(TEMP=folder, TMP=folder, TMPDIR=folder)
+    return env
+
+
+def temp_left(jd):
+    """(files, bytes) a worker left in its temp folder; (0, 0) when it is empty or missing."""
+    files = size = 0
+    for root, _dirs, names in os.walk(Path(jd) / TEMP_DIR):
+        for name in names:
+            files += 1
+            try:
+                size += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
+    return files, size
 
 
 def job_title(meta, job_id):
@@ -450,7 +489,7 @@ def build_codex_cmd(meta, jd):
     else:
         cfg += ["-c", f'sandbox_mode="{"read-only" if mode == "read" else "workspace-write"}"']
         if mode == "write":
-            roots = meta["add_dirs"] + [str(Path(meta["progress_file"]).parent)]
+            roots = meta["add_dirs"] + [str(Path(meta["progress_file"]).parent), str(job_temp(jd))]
             cfg += ["-c", "sandbox_workspace_write.network_access=true",
                     "-c", f"sandbox_workspace_write.writable_roots=[{', '.join(json.dumps(r) for r in roots)}]"]
     common = ["-m", meta["model"], *cfg, *flags, "--skip-git-repo-check", "--json",
@@ -881,7 +920,7 @@ def run_shell(jd, meta, status):
     given first (and keeps them for the whole run), writes all output to output.log, shows the
     latest output lines as activity, and ends with the exit code and the tail of the log as its
     result. Returns (state, exit code, errors)."""
-    env = os.environ.copy()
+    env = with_job_temp(os.environ.copy(), jd, meta)
     env["DELEGATE_JOB"] = jd.name
     command = meta["command"]
     for item in sorted(meta.get("leases") or []):
@@ -1005,7 +1044,7 @@ def cmd_runner(args):
         return
     try:
         prompt_text = read_text(jd / "prompt.md")
-        env = os.environ.copy()
+        env = with_job_temp(os.environ.copy(), jd, meta)
         if meta["backend"] == "codex":
             cmd = build_codex_cmd(meta, jd)
             stdin = open(jd / "prompt.md", "rb")
@@ -1113,7 +1152,7 @@ def report(jd):
         out(f"NOUS COST (USD): {st.get('total_cost_usd', 'unknown')}{cap}")
     if meta.get("backend") == "claude-api":
         out(f"API COST (USD): {st.get('total_cost_usd', 'unknown')}")
-        out(f"APPROVED: {meta.get('approved')}")
+        out(f"APPROVAL RECORDED: {meta.get('approved')}" + (f"  (Claude Code {meta['cli_version']})" if meta.get("cli_version") else ""))
     if meta.get("backend") == "shell":
         command = meta.get("command")
         out(f"COMMAND: {one_line(command if isinstance(command, str) else subprocess.list2cmdline(command or []), 600)}")
@@ -1150,6 +1189,9 @@ def report(jd):
     except OSError:
         pass
     out(f"REPORT FILE: {agent_paths(meta.get('profile', ''), jd.name)['report']}")
+    files, size = temp_left(jd)
+    if files:
+        out(f"TEMP LEFT: {files} file{'s' if files != 1 else ''} ({size / 1048576:.1f} MB) in {jd / TEMP_DIR}")
     checked = load_json(jd / "result.json")
     if checked is not None and not (meta.get("backend") == "shell" and checked.get("data") is None):
         for line in results.summary_lines(checked):
@@ -1160,6 +1202,8 @@ def report(jd):
         out("ERRORS:")
         for e in st["errors"]:
             out(f"  {e.strip()[:1500]}")
+        if meta.get("backend") == "claude-api" and claude_api.needs_update(st["errors"]):
+            out(f"FIX: the installed Claude Code is too old for {meta.get('model')}. {claude_api.UPDATE_FIX}")
     result = read_text(jd / "result.md").rstrip()
     if result.strip():
         out("----- RESULT -----")
@@ -1212,6 +1256,8 @@ def build_prompt(args, meta, brief, preambles):
                         PHASE_RULES.format(command=f'python "{Path(__file__).resolve().as_posix()}"',
                                            job=meta.get("job_id", "unknown")),
                         PROGRESS_RULES.format(path=meta["progress_file"], read_note=read_note)])
+    if uses_job_temp(meta) and meta.get("job_id"):
+        header += "\n" + TEMP_RULES.format(path=JOBS_ROOT / meta["job_id"] / TEMP_DIR)
     if meta["backend"] == "codex":
         header += "\n" + CODEX_WAIT_RULES.format(minutes=max(1, round(CONFIG["ask_wait_seconds"] / 60)))
     if CONFIG["resources"]:
@@ -1229,11 +1275,13 @@ def cmd_run(args):
     prof = PROFILES.get(args.profile)
     if not prof:
         sys.exit(f"error: unknown agent {args.profile!r}; choose from {', '.join(PROFILES)}")
+    cli_version = None
     if prof["backend"] == "claude-api":
         if not (args.approved or "").strip():
             sys.exit("error: Claude API runs require --approved \"<who/when/why>\" for this specific run")
         try:
             claude_api.read_key(CONFIG)  # refuse before creating a job; runner rereads in its own process
+            cli_version = claude_api.preflight()     # a missing or broken CLI fails here, not in the queue
         except RuntimeError as e:
             sys.exit(f"error: {e}")
     elif prof.get("provider") == "nous":
@@ -1291,7 +1339,8 @@ def cmd_run(args):
                           preambles=args.preamble, resume_job=args.resume, resume_session=resume_session,
                           max_minutes=args.max_minutes, name=getattr(args, "name", None), effort=args.effort,
                           approved=args.approved, max_usd=args.max_usd, after=after, resume_meta=pmeta_for_resume,
-                          after_ok=bool(getattr(args, "after_ok", False)))
+                          after_ok=bool(getattr(args, "after_ok", False)),
+                          extra=dict(cli_version=cli_version) if prof["backend"] == "claude-api" else None)
     if after:
         save_json(jd / "status.json", dict(state="queued", queued=time.time()))
         journal(jd, "queued", ", ".join(after))
@@ -2183,8 +2232,15 @@ def cmd_board(args):
                 first = next((l.strip("# *") for l in read_text(jd / "result.md").splitlines() if l.strip()), "")
                 if st.get("verdict"):
                     state += f" / {st['verdict']}" + (f", {st['flags']} FLAGGED" if st.get("flags") else "")
-                finished.append((ended, f"  {jd.name}  \"{one_line(job_title(meta, jd.name), 60)}\"  {state}  {fmt_secs(now - ended)} ago"
-                                        + (f"  » {one_line(first, 100)}" if first else "")))
+                line = (f"  {jd.name}  \"{one_line(job_title(meta, jd.name), 60)}\"  {state}  {fmt_secs(now - ended)} ago"
+                        + (f"  » {one_line(first, 100)}" if first else ""))
+                if st.get("flags"):     # say what was flagged, not just how often
+                    flagged = [f["text"] for f in (load_json(jd / "result.json", {}) or {}).get("findings") or []
+                               if isinstance(f, dict) and not f.get("ok")]
+                    line += "".join(f"\n      FLAG: {one_line(t, 220)}" for t in flagged[:3])
+                    if len(flagged) > 3:
+                        line += f"\n      (+{len(flagged) - 3} more: python \"{Path(__file__).as_posix()}\" status {jd.name})"
+                finished.append((ended, line))
             continue
         if state == "queued":
             queued.append(f"  {jd.name}  {job_title(meta, jd.name)}  ({meta.get('label', '?')})  behind {', '.join(meta.get('after') or [])}")
