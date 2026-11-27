@@ -316,3 +316,35 @@ for i in range(20):
         for path in relay.rglob('*'):
             if path.is_file():
                 self.assertNotIn(FAKE_KEY, path.read_text(encoding='utf-8'), str(path))
+
+
+class FindClaudeNpmLayoutTests(__import__('unittest').TestCase):
+    def _shim(self, root, files):
+        import pathlib
+        shim = pathlib.Path(root) / 'claude.cmd'
+        shim.write_text('@echo off\n', encoding='utf-8')
+        pkg = pathlib.Path(root) / 'node_modules' / '@anthropic-ai' / 'claude-code'
+        for rel in files:
+            f = pkg / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text('x', encoding='utf-8')
+        return shim, pkg
+
+    def test_native_exe_in_npm_package_is_used(self):
+        import os, tempfile
+        from unittest import mock
+        import claude_api
+        with tempfile.TemporaryDirectory() as d:
+            shim, pkg = self._shim(d, ['bin/claude.exe'])
+            with mock.patch.dict(os.environ, {'DELEGATE_CLAUDE': str(shim)}):
+                self.assertEqual(claude_api.find_claude(), [str(pkg / 'bin' / 'claude.exe')])
+
+    def test_old_cli_js_layout_still_works(self):
+        import os, tempfile, shutil
+        from unittest import mock
+        import claude_api
+        with tempfile.TemporaryDirectory() as d:
+            shim, pkg = self._shim(d, ['cli.js'])
+            with mock.patch.dict(os.environ, {'DELEGATE_CLAUDE': str(shim)}), \
+                 mock.patch.object(shutil, 'which', return_value='C:/node/node.exe'):
+                self.assertEqual(claude_api.find_claude(), ['C:/node/node.exe', str(pkg / 'cli.js')])

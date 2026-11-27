@@ -54,7 +54,12 @@ def find_claude():
         raise RuntimeError('claude CLI not found (set DELEGATE_CLAUDE to its executable)')
     # Invoke npm's JS entrypoint directly to preserve stdin/argv through Windows shims.
     if Path(exe).suffix.lower() in {'.cmd', '.ps1'}:
-        main = Path(exe).parent / 'node_modules' / '@anthropic-ai' / 'claude-code' / 'cli.js'
+        pkg = Path(exe).parent / 'node_modules' / '@anthropic-ai' / 'claude-code'
+        # Claude Code 2.1+ ships a native executable in the npm package instead of cli.js.
+        native = pkg / 'bin' / 'claude.exe'
+        if native.is_file():
+            return [str(native)]
+        main = pkg / 'cli.js'
         node = shutil.which('node')
         if main.is_file() and node:
             return [node, str(main)]
