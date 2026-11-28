@@ -49,6 +49,14 @@ if case != 'no-init':
 if case in ('wrong-init', 'missing-source', 'cancel', 'timeout'):
     time.sleep(4)
     Path('should-not-exist').write_text('billing guard was too slow')
+if case == 'denied':
+    for i in range(5):
+        emit(dict(type='assistant', message=dict(content=[dict(type='tool_use', id=f'tu{i}', name='Bash',
+             input=dict(command=f'git -C repo commit -m step{i}'))])))
+        emit(dict(type='system', subtype='permission_denied', tool_name='Bash', tool_use_id=f'tu{i}',
+             message='This command requires approval'))
+    time.sleep(4)
+    Path('should-not-exist').write_text('denial guard was too slow')
 if case == 'running-cost':
     emit(dict(type='system', subtype='cost', total_cost_usd=3.5))
     time.sleep(4)
@@ -165,6 +173,21 @@ class ClaudeApiTests(unittest.TestCase):
         self.assertEqual(st['total_cost_usd'], 3.5)
         self.assertIn('max-usd exceeded', ' '.join(st['errors']))
         self.assertFalse((self.root / 'should-not-exist').exists())
+
+    def test_refused_commands_stop_a_write_job_early_with_the_fix(self):
+        _, _, st = self.run_job('denied')
+        self.assertEqual(st['state'], 'failed')
+        self.assertGreaterEqual(st['permission_denials'], 3)      # refusals already in the pipe still count
+        text = ' '.join(st['errors'])
+        self.assertIn('stopped after 3 refused tool calls in write mode', text)
+        self.assertIn('`Bash: git -C repo commit -m step0`', text)
+        self.assertIn('FIX:', text)
+        self.assertIn('--mode full', text)
+        self.assertFalse((self.root / 'should-not-exist').exists())
+        with patch.dict(D.CONFIG, claude_api_max_denials=0):            # 0 = never stop for this
+            _, _, st2 = self.run_job('denied', name='no-stop')
+        self.assertEqual(st2['permission_denials'], 5)
+        self.assertNotIn('refused tool calls', ' '.join(st2.get('errors') or []))
 
     def test_final_cost_cap_is_checked(self):
         _, _, st = self.run_job('final-cost', max_usd=1)
@@ -288,6 +311,23 @@ for i in range(20):
             self.assertEqual(D.load_json(jd / 'claude-mcp.json')['mcpServers'], {'rea': {'command': 'fake-rea'}})
         with self.assertRaisesRegex(RuntimeError, 'Missing'):
             A.build_cmd(meta, jd, dict(config, claude_api_mcp_allow=['missing']))
+
+    def test_every_mode_may_run_the_bridge_commands_and_write_mode_the_owners_rules(self):
+        delegate = (ROOT / 'delegate.py').resolve().as_posix()
+        config = dict(self.config, claude_api_allowed_tools=['Bash(git:*)'])
+        for mode in ('read', 'write', 'full'):
+            with self.subTest(mode=mode):
+                jd, meta = self.job(name='rules-' + mode, mode=mode)
+                cmd = A.build_cmd(meta, jd, config)
+                allowed = cmd[cmd.index('--allowedTools') + 1:]
+                allowed = allowed[:next((i for i, a in enumerate(allowed) if a.startswith('--')), len(allowed))]
+                for verb in ('phase', 'ask', 'check', 'lease', 'release'):
+                    self.assertIn(f'Bash(python "{delegate}" {verb}:*)', allowed)
+                self.assertNotIn(f'Bash(python "{delegate}" save:*)', allowed)        # save writes anywhere
+                self.assertEqual('Bash(git:*)' in allowed, mode == 'write')
+                dirs = [cmd[i + 1] for i, a in enumerate(cmd) if a == '--add-dir']
+                self.assertEqual(str(Path(meta['progress_file']).parent) in dirs, mode == 'write')
+                self.assertNotIn('Agent', allowed)
 
     def test_definitions_and_config_validation(self):
         for spec in I.SPECS:

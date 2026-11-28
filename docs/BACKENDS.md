@@ -85,6 +85,8 @@ without any credentials) and refuses with the fix if not. The CLI version is rec
 needs a newer CLI is only known when the job runs; if it fails for that reason, its report adds a `FIX:` line saying
 to update Claude Code. Each report also shows `APPROVAL RECORDED: <the approval note>`.
 
+In `write` mode a Claude API worker may edit files in the working directory, its `--add-dir` folders and its own progress-notes folder, and run the bridge's own worker commands (`phase`, `ask`, `check`, `lease`, `release`), but no other shell command: builds, tests, git and scripts are refused, because there is nobody to approve them. The owner can allow more with Claude Code permission rules in `claude_api_allowed_tools` (for example `"Bash(git:*)"`). A job whose commands keep being refused is stopped after `claude_api_max_denials` refusals (default 3), with a `FIX:` saying to send it again with `--mode full` (owner's approval) or to allow the commands. Relays do not choose `full` themselves: when a brief needs commands and nobody asked for `full`, the relay replies that it does instead of starting the job.
+
 The owner must approve **each specific run, including follow-ups**. Relay agents copy that approval note into
 `--approved`; they must never invent approval.
 
@@ -122,7 +124,7 @@ Tests make no real API calls. Claude API jobs are never resumed automatically an
 |---|---|---|---|
 | Codex | read-only sandbox | workspace-write sandbox for the working directory, `--add-dir` folders and the progress folder, with network | bypasses sandbox and approval prompts; only when explicitly authorised |
 | Kimi and Nous | instruction only | instruction only | instruction only |
-| Claude API | plan mode | acceptEdits for the working directory and authorised `--add-dir` folders | bypassPermissions |
+| Claude API | plan mode | acceptEdits for the working directory, authorised `--add-dir` folders and the progress folder; no shell commands but the bridge's own and those in `claude_api_allowed_tools` | bypassPermissions |
 
 - Kimi's prompt mode runs without approvals or sandbox enforcement. Its `read` and `write` modes are instructions in
   the brief, not filesystem protection; writes outside the job's folders are flagged afterwards

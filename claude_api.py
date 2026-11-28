@@ -105,6 +105,17 @@ def needs_update(errors):
     return 'does not support this model' in text or 'or newer required' in text or 'newer version' in text
 
 
+# Worker commands of the bridge itself: naming a stage, reading and asking the supervisor, taking and
+# returning slots. They change nothing outside the bridge, so even a write-mode job may run them.
+BRIDGE_VERBS = ('phase', 'check', 'ask', 'lease', 'release')
+
+
+def bridge_rules():
+    """Claude Code permission rules that allow exactly the worker commands the job's prompt prints."""
+    delegate = Path(__file__).resolve().with_name('delegate.py').as_posix()
+    return [f'Bash({py} "{delegate}" {verb}:*)' for py in ('python', 'python3') for verb in BRIDGE_VERBS]
+
+
 def build_cmd(meta, jd, config):
     selected = {name: config['claude_api_mcp_servers'][name]
                 for name in config['claude_api_mcp_allow']
@@ -122,13 +133,33 @@ def build_cmd(meta, jd, config):
            # Billed per token: a spawned subagent re-reads everything with a cold cache (the first review spent
            # most of its $6 on two duplicate Plan subagents). Prompt caching itself is on by default in Claude Code.
            '--disallowedTools', 'Agent', 'Task']
-    for folder in meta['add_dirs']:
+    cmd += ['--allowedTools', *bridge_rules(),
+            *(config.get('claude_api_allowed_tools') or [] if meta['mode'] == 'write' else [])]
+    folders = list(meta['add_dirs'])
+    if meta['mode'] == 'write' and meta.get('progress_file'):
+        folders.append(str(Path(meta['progress_file']).parent))     # so it can keep its progress notes
+    for folder in folders:
         cmd += ['--add-dir', folder]
     if meta.get('resume_session'):
         cmd += ['--resume', meta['resume_session']]
     if meta.get('max_usd') is not None:
         cmd += ['--max-budget-usd', str(meta['max_usd'])]
     return cmd
+
+
+def describe_call(block):
+    """A short description of one tool call, for a refusal message."""
+    name, args = block.get('name') or '?', block.get('input') or {}
+    detail = args.get('command') or args.get('file_path') or args.get('path') or ''
+    detail = ' '.join(str(detail).split())
+    return f"{name}: {detail[:120]}" if detail else name
+
+
+def denial_stop_text(denials, mode):
+    return (f"stopped after {len(denials)} refused tool calls in {mode} mode, e.g. `{denials[0]}`. "
+            "FIX: in write mode a Claude API worker cannot run shell commands other than the bridge's own; "
+            "send the job again with --mode full (only with the owner's approval), or have the owner allow "
+            "those commands in the config key claude_api_allowed_tools.")
 
 
 def cost_value(value):
@@ -196,6 +227,8 @@ def run(meta, jd, config, root, status, save_status, kill_tree, cancel_requested
         for thread in threads:
             thread.start()
         ends, initialized, result_seen = 0, False, False
+        calls, denials = {}, []         # tool_use id -> what it was; refused calls so far
+        max_denials = config.get('claude_api_max_denials', 3) if meta['mode'] == 'write' else 0
         deadline = time.monotonic() + meta['max_minutes'] * 60
         init_deadline = time.monotonic() + 30
         with (jd / 'events.jsonl').open('w', encoding='utf-8') as events, \
@@ -257,6 +290,15 @@ def run(meta, jd, config, root, status, save_status, kill_tree, cancel_requested
                         reason = 'Claude API result: ' + str(ev.get('subtype'))
                 if ev.get('type') == 'assistant':
                     seen_assistant = True
+                    for block in (ev.get('message') or {}).get('content') or []:
+                        if isinstance(block, dict) and block.get('type') == 'tool_use' and block.get('id'):
+                            calls[block['id']] = describe_call(block)
+                if ev.get('type') == 'system' and ev.get('subtype') == 'permission_denied':
+                    denials.append(calls.get(ev.get('tool_use_id')) or str(ev.get('tool_name') or '?'))
+                    status['permission_denials'] = len(denials)
+                    if max_denials and len(denials) >= max_denials and state is None:
+                        # the brief needs commands this mode cannot run: stop now, not after spending the budget
+                        reason = denial_stop_text(denials, meta['mode'])
                 cost = cost_value(ev.get('total_cost_usd'))
                 if cost is not None and not seen_assistant and meta.get('resume_job'):
                     # On resume the CLI first replays the session's last persisted result; that figure is the true

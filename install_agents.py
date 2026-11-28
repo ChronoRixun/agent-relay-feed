@@ -74,7 +74,11 @@ SPECS = [
 
 SANDBOX_NOTE = {
     "claude-api": ("`read` uses Claude Code plan mode; `write` uses acceptEdits for the working directory "
-                   "and authorized --add-dir folders. Shell commands can require permission and fail in headless mode. "
+                   "and authorized --add-dir folders, and it can run no shell commands except the bridge's own "
+                   "(phase, ask, lease and the like) and any the owner allowed in the config. So if the caller's "
+                   "task needs builds, tests, git, scripts or other commands and the caller did not ask for `full`, "
+                   "do not start the job: reply that it needs `--mode full` with the owner's say-so, and stop. "
+                   "Never choose `full` yourself. "
                    "These are tool permission rules, not an OS sandbox. `full` bypasses permissions. "
                    "Use ONLY when the owner has approved this specific run; pass --approved with the approval note. "
                    "Copy any owner-specified --max-usd cap. Every follow-up needs its own approval. "

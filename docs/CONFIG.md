@@ -87,6 +87,8 @@ See [FEED](FEED.md#alerts).
 | `claude_api_key_file` | `~/.claude/delegate/anthropic-api-key.txt` | API key file; missing or empty refuses the run. |
 | `claude_api_mcp_allow` | `[]` | Explicit Claude API MCP server names, e.g. `["docs"]`. |
 | `claude_api_mcp_servers` | `{}` | Claude MCP definitions by name; only allowlisted entries load. |
+| `claude_api_allowed_tools` | `[]` | Extra Claude Code permission rules for `write`-mode Claude API jobs, e.g. `["Bash(git:*)"]`; see [BACKENDS](BACKENDS.md#claude-via-prepaid-api-credits). |
+| `claude_api_max_denials` | `3` | Refused tool calls after which a `write`-mode Claude API job is stopped; `0` = never. |
 | `claude_api_monthly_usd` | `0` | Monthly Claude API budget shown beside the month's spend; `0` = no budget. |
 | `nous_api_key_file` | `~/.claude/delegate/nous-api-key.txt` | File holding only your Nous Portal API key. |
 | `nous_max_usd_per_job` | `3.0` | Spend cap of one Nous job unless `run --max-usd` sets another; `0` = no cap. |

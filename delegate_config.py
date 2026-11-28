@@ -27,6 +27,9 @@ DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 # After a job, flag commands that usually need the owner's say-so (see results.guard).
                 # Extra rules: [{"pattern": "<regex>", "text": "<what it means>"}].
                 guard_enabled=True, guard_patterns=[],
+                # Claude API write-mode jobs: extra Claude Code permission rules the owner allows (for example
+                # "Bash(git:*)"), and how many refused tool calls stop a job early (0 = never).
+                claude_api_allowed_tools=[], claude_api_max_denials=3,
                 # Folders any unsandboxed job may write besides its own (see results.outside_writes).
                 guard_allow_dirs=[],
                 # Monthly budget for Claude API jobs in USD, shown beside the month's spend (0 = no budget).
@@ -116,7 +119,10 @@ def _valid(key, value):
         return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 120
     if key in ("stall_seconds", "polling_seconds", "claude_agents_window_hours", "codex_agents_window_hours", "ask_wait_seconds"):
         return type(value) in (int, float) and math.isfinite(value) and value > 0
+    if key == "claude_api_max_denials":
+        return type(value) is int and 0 <= value <= 100
     if key in ("job_path_roots", "activity_ignore_paths", "codex_mcp_allow", "codex_plugins_allow", "guard_allow_dirs",
+               "claude_api_allowed_tools",
                "claude_agents_projects", "codex_agents_projects", "claude_api_mcp_allow"):
         return _strings(value)
     if key == "resources":

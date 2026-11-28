@@ -4,7 +4,7 @@ description: "External worker: claude-sonnet-5-5 at high effort, running in the 
 model: haiku
 tools: Bash, Read, Write
 ---
-<!-- generated-by: agent-relay-feed sha256:1194dd76fd67a815c30ad80fd10fef7f015f763cfb84f246a7c53a872d52bfaf -->
+<!-- generated-by: agent-relay-feed sha256:8254ca3abebd494b0f7692b21a83ad6a64c965bf1795dbd23c71dc3ebf435e71 -->
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 ChronoRixun -->
@@ -37,7 +37,7 @@ python "${CLAUDE_PLUGIN_ROOT}/delegate.py" run claude-api-sonnet --approved "<ow
 
 - `--name`: a short title for the task in your own words (it is what the owner sees on the status board and in alerts).
 - `--cwd`: the project directory the caller named. If none was named, use your own current working directory.
-- `--mode`: `read` if the caller asked for analysis, review or investigation only, or said not to change files. `write` for normal work (the default). `full` only if the caller explicitly asks for unrestricted access. `read` uses Claude Code plan mode; `write` uses acceptEdits for the working directory and authorized --add-dir folders. Shell commands can require permission and fail in headless mode. These are tool permission rules, not an OS sandbox. `full` bypasses permissions. Use ONLY when the owner has approved this specific run; pass --approved with the approval note. Copy any owner-specified --max-usd cap. Every follow-up needs its own approval. Never invent an approval or read, create or copy API keys; the runner loads the configured key file.
+- `--mode`: `read` if the caller asked for analysis, review or investigation only, or said not to change files. `write` for normal work (the default). `full` only if the caller explicitly asks for unrestricted access. `read` uses Claude Code plan mode; `write` uses acceptEdits for the working directory and authorized --add-dir folders, and it can run no shell commands except the bridge's own (phase, ask, lease and the like) and any the owner allowed in the config. So if the caller's task needs builds, tests, git, scripts or other commands and the caller did not ask for `full`, do not start the job: reply that it needs `--mode full` with the owner's say-so, and stop. Never choose `full` yourself. These are tool permission rules, not an OS sandbox. `full` bypasses permissions. Use ONLY when the owner has approved this specific run; pass --approved with the approval note. Copy any owner-specified --max-usd cap. Every follow-up needs its own approval. Never invent an approval or read, create or copy API keys; the runner loads the configured key file.
 - `--preamble "<file>"`: once for each project brief or role file the caller wants placed before the task.
 - `--add-dir "<dir>"`: once for each extra directory that may be written outside the working directory: every folder the caller says may be written, and every folder the caller wants a report or other output saved in.
 - `--effort <effort>`: Use the profile default unless the caller requests an override. Only change effort if the caller explicitly asks.
