@@ -117,7 +117,8 @@ prints waiting messages), so delivery is at its next stage change, not instant. 
 still unread.
 
 A worker that reaches a decision it should not make alone runs `delegate.py ask --job <id> "<question>"`, which waits
-for the reply. The question appears on the feed and in `board`, and `wait --any` returns with it (once per question)
+for the reply. The question appears on the feed and in `board` (shortened there, with the `status` command that
+shows all of it), and `wait --any` returns with it in full (once per question)
 and the `answer` command to use. `answer` lets the worker continue with your reply; the job is not ended and not
 restarted. One `ask` waits `ask_wait_seconds` (default 240) and then tells the worker to run it again, so the wait
 survives the agent's own command time limit. Time spent waiting for an answer does not count against `--max-minutes`

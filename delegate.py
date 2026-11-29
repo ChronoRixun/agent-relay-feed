@@ -1045,6 +1045,7 @@ def cmd_runner(args):
     try:
         prompt_text = read_text(jd / "prompt.md")
         env = with_job_temp(os.environ.copy(), jd, meta)
+        env["DELEGATE_JOB"] = jd.name
         if meta["backend"] == "codex":
             cmd = build_codex_cmd(meta, jd)
             stdin = open(jd / "prompt.md", "rb")
@@ -2039,9 +2040,14 @@ def resource_rules(job):
 
 
 def _holder(args):
-    """(holder, is_job) for a lease command: a job id, or a free-form name for anything else."""
+    """(holder, is_job) for a lease command: a job id, or a free-form name for anything else.
+    Run inside a job (its runner sets DELEGATE_JOB), a command counts as that job even with
+    --as <name>, so it finds a slot its runner already took for it instead of queueing behind it."""
     if getattr(args, "job", None):
         return args.job, True
+    own = os.environ.get("DELEGATE_JOB")
+    if own and _worker_job(own) is not None:
+        return own, True
     return getattr(args, "holder", None), False
 
 
@@ -2103,8 +2109,18 @@ def cmd_release(args):
 def slot_lines(now=None):
     now = time.time() if now is None else now
     lines = []
+    stage = {}
+
+    def doing(holder):
+        """The stage a job holder last named, if it is a job (named holders have none)."""
+        if holder not in stage:
+            jd = _worker_job(holder)
+            stage[holder] = one_line(phase_info(jd)["phase"], 40) if jd is not None else None
+        return f", {stage[holder]}" if stage[holder] else ""
+
     for r in leases.snapshot(DELEGATE_ROOT, CONFIG["resources"], job_running, now):
-        holders = ", ".join(f"{h['holder']} ({fmt_secs(now - (h['since'] or now))})" for h in r["held"]) or "free"
+        holders = ", ".join(f"{h['holder']} ({fmt_secs(now - (h['since'] or now))}{doing(h['holder'])})"
+                            for h in r["held"]) or "free"
         line = f"  {r['name']} {len(r['held'])}/{r['slots']}: {holders}"
         if r["waiting"]:
             line += f" | {len(r['waiting'])} WAITING: " + ", ".join(
@@ -2260,6 +2276,8 @@ def cmd_board(args):
         if info["question"]:
             line += (f"\n      ASKING (waiting {fmt_secs(now - info['question_since'])}): "
                      f"{one_line(info['question'], 300)}")
+            if len(" ".join(str(info["question"]).split())) > 300:
+                line += f"\n      (full question: python \"{Path(__file__).as_posix()}\" status {jd.name})"
         running.append(line + ("  QUIET" if quiet > stall and not info["question"] else ""))
     try:
         records = _native_records()

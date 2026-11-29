@@ -38,8 +38,15 @@ python delegate.py slots          # who holds what, for how long, and who is wai
 python delegate.py release --job <job_id> build     # take a slot back by hand
 ```
 
-`slots` and `board` show how long each holder has had its slot and who was refused and is still asking
-(`build 1/1: job-a (35m) | 2 WAITING: job-b (12m), reviewer (3m)`), so a long holder is easy to spot.
+`slots` and `board` show how long each holder has had its slot, the stage a job holder last named, and who was
+refused and is still asking (`build 1/1: job-a (35m, running tests) | 2 WAITING: job-b (12m), reviewer (3m)`), so a
+long holder, and what it is doing with the slot, is easy to spot.
+
+Inside a job, `lease` and `release` always act for that job (its runner sets `DELEGATE_JOB`), even when given
+`--as <name>`, so a worker finds a slot its runner already took for it instead of queueing behind itself.
+
+Keep a slot only for the work it guards. A resource for compiling and a separate one for long test runs let one job
+compile while another tests; release the compile slot as soon as the compile ends.
 
 ## Giving way to the owner
 

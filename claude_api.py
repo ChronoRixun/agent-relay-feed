@@ -192,7 +192,7 @@ def run(meta, jd, config, root, status, save_status, kill_tree, cancel_requested
         env = child_env(key, home, meta['effort'])
         temp = jd / 'tmp'       # the job's own temp folder (delegate.TEMP_DIR)
         temp.mkdir(parents=True, exist_ok=True)
-        env.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
+        env.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp), DELEGATE_JOB=jd.name)
         kw = dict(creationflags=0x08000000) if os.name == 'nt' else dict(start_new_session=True)
         with open(jd / 'prompt.md', 'rb') as prompt:
             proc = subprocess.Popen(cmd, stdin=prompt, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

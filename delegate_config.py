@@ -177,7 +177,7 @@ CONFIG = load_config()
 _WORKER = re.compile(r"""delegate\.py\\?["']?\s+(phase|ask|check|lease|release)\b(.*)$""", re.S)
 _WORKER_OPT = re.compile(r"""--(?:job|wait|as|count)[=\s]+\\?["']?[\w.-]+\\?["']?""")
 _WORKER_COUNT = re.compile(r"""--count[=\s]+\\?["']?(\d{1,2})\b""")
-QUESTION_CHARS = 600
+QUESTION_CHARS = 4000
 
 
 def worker_command(text):

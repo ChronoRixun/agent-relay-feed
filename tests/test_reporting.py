@@ -127,5 +127,53 @@ class JobTempTests(unittest.TestCase):
         self.assertIn(f'TEMP LEFT: 2 files (0.0 MB) in {jd / "tmp"}', out.getvalue())
 
 
+
+class SlotsAndQuestionsTests(unittest.TestCase):
+    def setUp(self):
+        self._td = temporary_directory()
+        self.td = Path(self._td.__enter__())
+        self.addCleanup(self._td.__exit__, None, None, None)
+        for p in (patch.multiple(D, JOBS_ROOT=self.td / 'jobs', AGENTS_ROOT=self.td / 'agents', DELEGATE_ROOT=self.td,
+                                 owner_programs=lambda names: [], runner_alive=lambda st: True),
+                  patch.dict(D.CONFIG, resources={'build': {'slots': 2}, 'longtest': {'slots': 2}},
+                             claude_agents_enabled=False, codex_agents_enabled=False)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_slots_show_what_each_job_holder_is_doing(self):
+        jd, _ = make_job(self.td, 'job-a')
+        D.journal(jd, 'phase', 'running the e2e suite')
+        D.take_slot('build', 'job-a')
+        D.take_slot('build', 'reviewer', job=False)
+        line = next(l for l in D.slot_lines() if l.strip().startswith('build'))
+        self.assertRegex(line, r'build 2/2: job-a \(\d+s, running the e2e suite\), reviewer \(\d+s\)')
+
+    def test_a_lease_inside_a_job_counts_as_that_job(self):
+        make_job(self.td, 'job-a')
+        D.take_slot('build', 'job-a')                         # what a sandboxed worker's runner does for it
+        D.take_slot('build', 'other-job-name', job=False)     # the second slot is taken by someone else
+        with patch.dict(os.environ, DELEGATE_JOB='job-a'):
+            got = call(D.cmd_lease, job=None, holder='my-own-name', wait=0, count=1, resource='build')
+            self.assertIn('GRANTED: build slot 1', got)
+            self.assertIn('RELEASED: build', call(D.cmd_release, job=None, holder='my-own-name', resource='build'))
+        self.assertEqual(D.leases.holding(self.td, 'build', 'job-a'), [])
+        with patch.dict(os.environ, DELEGATE_JOB='no-such-job'):   # an unknown job id is ignored
+            self.assertEqual(D._holder(SimpleNamespace(job=None, holder='me')), ('me', False))
+
+    def test_long_questions_are_kept_whole_and_the_board_says_where(self):
+        question = 'Should the launcher keep the old update channel? ' * 40           # about 2000 characters
+        verb, text = D.worker_command(f'python "D:/x/delegate.py" ask --job job-q "{question.strip()}"')
+        self.assertEqual((verb, text), ('ask', ' '.join(question.split())))
+        jd, _ = make_job(self.td, 'job-q')
+        D.journal(jd, 'asked', text)
+        board = call(D.cmd_board, hours=12)
+        self.assertIn('ASKING (waiting', board)
+        self.assertIn('(full question: python', board)
+        self.assertIn('status job-q', board)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            D.report(jd)
+        self.assertIn(text, out.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()
