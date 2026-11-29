@@ -168,6 +168,11 @@ CODEX_WAIT_RULES = ("How to run the commands above that wait (ask, and lease if 
                     "inside that same script. Do not return to check on it, call `wait`, or write status "
                     "messages while it runs. If your tools are not shaped like this, just give the command "
                     "the longest timeout they allow.")
+# Found with a live job: a write-mode Claude API worker appended to its notes with `printf >>`, which is refused.
+API_WRITE_RULES = ("In this mode nobody can approve shell commands, so the only shell commands you can run are the "
+                   "bridge's own commands shown above. Create and change files, your progress notes included, with "
+                   "your file tools (Write and Edit), never with shell redirects or scripts. If the task needs any "
+                   "other command (a build, a test run, git), say so in your report instead of trying it again.\n")
 TEMP_RULES = ("Temporary files: TEMP and TMP point to {path}, a folder of this job's own. Put scratch files "
               "there and delete what you no longer need before you finish; whatever is left is listed in your "
               "job's report.\n")
@@ -1259,6 +1264,8 @@ def build_prompt(args, meta, brief, preambles):
                         PROGRESS_RULES.format(path=meta["progress_file"], read_note=read_note)])
     if uses_job_temp(meta) and meta.get("job_id"):
         header += "\n" + TEMP_RULES.format(path=JOBS_ROOT / meta["job_id"] / TEMP_DIR)
+    if meta["backend"] == "claude-api" and meta["mode"] == "write":
+        header += "\n" + API_WRITE_RULES
     if meta["backend"] == "codex":
         header += "\n" + CODEX_WAIT_RULES.format(minutes=max(1, round(CONFIG["ask_wait_seconds"] / 60)))
     if CONFIG["resources"]:

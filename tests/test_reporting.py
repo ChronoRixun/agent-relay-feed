@@ -175,5 +175,15 @@ class SlotsAndQuestionsTests(unittest.TestCase):
         self.assertIn(text, out.getvalue())
 
 
+class ApiWritePromptTests(unittest.TestCase):
+    def test_write_mode_claude_api_workers_are_told_to_use_their_file_tools(self):
+        meta = dict(backend='claude-api', mode='write', cwd='/work', add_dirs=[], progress_file='/p.md', job_id='job-7')
+        text = D.build_prompt(None, meta, 'Do the task.', [])
+        self.assertIn('with your file tools (Write and Edit), never with shell redirects', text)
+        for other in (dict(meta, mode='full'), dict(meta, backend='codex'), dict(meta, mode='read')):
+            with self.subTest(other=other):
+                self.assertNotIn('never with shell redirects', D.build_prompt(None, other, 'Do the task.', []))
+
+
 if __name__ == '__main__':
     unittest.main()
