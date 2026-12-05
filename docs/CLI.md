@@ -50,6 +50,8 @@ python delegate.py cancel <job_id>
   directory unless `--cwd` overrides it.
 - Claude API jobs also take `--approved "<who / when / why>"` and `--max-usd N`; Nous jobs take `--max-usd N`
   ([BACKENDS](BACKENDS.md)).
+- Antigravity (`agy-*`) jobs in `--mode write` take `--agy-mode accept-edits` for edits without commands instead of
+  the default `auto` ([BACKENDS](BACKENDS.md#google-antigravity)).
 
 ## Stages and the board
 

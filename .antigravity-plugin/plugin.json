@@ -1,0 +1,20 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agent-relay-feed",
+  "displayName": "Agent Relay Feed",
+  "version": "1.2.0",
+  "description": "Hand work to Codex, Kimi, Nous Portal, Antigravity or Claude API workers in the background, answer their questions and watch them on a local feed.",
+  "author": {
+    "name": "ChronoRixun"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "agents",
+    "delegation",
+    "feed",
+    "codex",
+    "kimi",
+    "antigravity"
+  ],
+  "skills": "./antigravity/skills"
+}

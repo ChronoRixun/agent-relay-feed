@@ -111,6 +111,7 @@ See [FEED](FEED.md#alerts).
 | `DELEGATE_CODEX` | Path to the Codex executable. |
 | `DELEGATE_KIMI_MAIN` | Path to the Kimi npm package's `main.mjs` (Windows). |
 | `DELEGATE_CLAUDE` | Path to the Claude Code executable for Claude API jobs. |
+| `DELEGATE_AGY` | Path to the Antigravity CLI (`agy`) for Antigravity jobs. |
 
 ## Native Codex sessions
 

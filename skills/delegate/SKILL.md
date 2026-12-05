@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Use when asked to delegate coding, review, or investigation to an external Codex, Kimi or owner-approved Claude API agent, or monitor and follow up on a delegated background task.
+description: Use when asked to delegate coding, review, or investigation to an external Codex, Kimi, Google Antigravity or owner-approved Claude API agent, or monitor and follow up on a delegated background task.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 ChronoRixun -->
@@ -42,10 +42,21 @@ Select one of the plugin agents using its full namespaced name:
 | `agent-relay-feed:nous-glm` | Nous Portal credits (Kimi CLI) | high |
 | `agent-relay-feed:nous-glm-flash` | Nous Portal credits (Kimi CLI) | high |
 | `agent-relay-feed:nous-gemini-argon` | Nous Portal credits (Kimi CLI) | high |
+| `agent-relay-feed:agy-hydrogen` | Antigravity, free plan | high |
+| `agent-relay-feed:agy-neon-high` | Antigravity, Pro or Ultra plan | high |
+| `agent-relay-feed:agy-neon-xhigh` | Antigravity, Pro or Ultra plan | xhigh |
+| `agent-relay-feed:agy-carbon` | Antigravity, Pro or Ultra plan | high |
+| `agent-relay-feed:agy-orchestrator` | Antigravity, Pro or Ultra plan | high |
 
 Nous Portal relays bill the owner's Nous credits and need the owner's key file;
 they run through the Kimi CLI, so they are unsandboxed like Kimi. Each job has a
 spend cap and the month has a budget; `delegate.py board` shows the month's spend.
+
+Antigravity relays run the owner's `agy` CLI on their Google plan's quota (the
+free plan has only Gemini 4 Hydrogen). `read` and `write` run agy's auto mode in
+its sandbox; a tool call it refuses ends the job with a `FIX:` line. Pass
+`--agy-mode accept-edits` with `--mode write` only when the caller asks for edits
+without commands.
 
 Use Claude API relays ONLY when the owner approved this specific run. Include
 the approval note so the relay passes `--approved "<who/when/why>"`, and copy any

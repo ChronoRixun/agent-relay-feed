@@ -57,6 +57,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
 .chip.src-gpt { background: var(--gpt); border-color: var(--gpt); color: var(--panel); font-weight: 600; }
 .chip.src-nous { background: var(--violet); border-color: var(--violet); color: var(--panel); font-weight: 600; }
 .chip.src-kimi { background: var(--kimi); border-color: var(--kimi); color: var(--panel); font-weight: 600; }
+.chip.src-agy { background: var(--teal); border-color: var(--teal); color: var(--panel); font-weight: 600; }
 .chip.kind { color: var(--muted); border-style: dashed; }
 .chip.full { color: var(--red); } .chip.read { color: var(--teal); }
 .live { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 var(--green);
@@ -197,6 +198,7 @@ function model(j, compact) {
   const src = j.provider === 'nous' ? ['src-nous', 'Nous', 'Nous Portal model via the Kimi Code CLI, billed to Nous credits']
     : j.backend === 'kimi' ? ['src-kimi', 'Kimi', 'Moonshot Kimi via the Kimi Code CLI']
     : j.backend === 'codex' ? ['src-gpt', 'GPT', 'OpenAI model via the Codex CLI']
+    : j.backend === 'agy' ? ['src-agy', 'Antigravity', 'Google model via the Antigravity CLI, on the Google plan quota']
     : j.backend === 'claude-api' ? ['src-claude', 'Claude API', 'Anthropic API credits via Claude Code'] : null;
   const cost = (j.backend === 'claude-api' || j.provider === 'nous') ? `<span class="chip" title="Reported API spend; unknown until a cost event">${typeof j.total_cost_usd === 'number' ? '$' + j.total_cost_usd.toFixed(4) : 'cost unknown'}</span>` : '';
   return (src ? `<span class="chip ${src[0]}" title="${src[2]}">${src[1]}</span> ` : '') + `<span class="chip ${cls}">${esc(name)}</span>` + cost;

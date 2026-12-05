@@ -6,7 +6,8 @@ A *profile* names a backend, a model, an effort and a label. `python delegate.py
 each backend's CLI was found. You only need the backends you use.
 
 - [Codex](#codex) · [Kimi](#kimi) · [Nous Portal](#models-from-nous-portal) ·
-  [Claude API credits](#claude-via-prepaid-api-credits) · [Access modes](#access-modes) ·
+  [Claude API credits](#claude-via-prepaid-api-credits) · [Google Antigravity](#google-antigravity) ·
+  [Access modes](#access-modes) ·
   [The relay agents](#the-relay-agents) · [Adding a profile](#adding-a-profile)
 
 ## Codex
@@ -118,6 +119,60 @@ model, start/end, status, cost and token usage. `spend` totals known costs and c
 pages show the month's total against `claude_api_monthly_usd`. Child stdout/stderr is redacted before relay storage.
 Tests make no real API calls. Claude API jobs are never resumed automatically and keep the plain time limit.
 
+## Google Antigravity
+
+Install the [Antigravity CLI](https://antigravity.google/docs/cli/headless/) (`agy`) and sign in with your Google account.
+The bridge finds it through `DELEGATE_AGY`, then `agy` on PATH, then the default Windows install
+(`%LOCALAPPDATA%/agy/bin/agy.exe`). It runs the unmodified CLI in print mode, as Google allows for other harnesses,
+and never reads or copies its sign-in tokens. `run` refuses before creating a job if the CLI cannot be found.
+
+| Profile | Model | Plan |
+|---|---|---|
+| `agy-hydrogen` | `gemini-4-hydrogen-high` | free |
+| `agy-neon-high` | `gemini-4-neon-high` | Google AI Pro or Ultra |
+| `agy-neon-xhigh` | `gemini-4-neon-xhigh` | Google AI Pro or Ultra |
+| `agy-carbon` | `gemini-4-carbon-high` | Google AI Pro or Ultra |
+| `agy-orchestrator` | `gemini-pro-orchestrator-neon` | Google AI Pro or Ultra |
+
+Antigravity's free plan has only Gemini 4 Hydrogen, with a weekly quota; `agy usage` shows what is left and when it
+resets, and `agy --print=/model` lists the models your plan has. Jobs use that quota, not money, so they take no
+`--approved` or `--max-usd`. A model your plan lacks fails when the job runs. The profiles' `plan` field says which
+plan each needs; these are configured IDs, not proof of availability. The free quota is small: in testing, each short
+job used a few percent of the week's quota, because every job's prompt carries the bridge's rules.
+
+The prompt goes to agy on stdin as one stream-json message, and its events come back as stream-json: tool calls,
+the worker's text, questions (`ask`), stages and slots show on the board and the pages like any other worker's.
+`--resume <job>` continues the same Antigravity conversation.
+
+Modes:
+
+- `read` and `write` run agy's `auto` mode inside its sandbox (`--sandbox`; on Windows it needs Windows 11 24H2 or
+  later). Auto mode approves edits and commands agy judges safe and reversible. `read` also denies writes to the
+  working directory and `--add-dir` folders, so the worker can run commands to look around but cannot change the
+  project. (agy's own plan mode cannot run commands at all, so it is not used.) Sandboxed commands have no network
+  access, so downloads, package installs and `git fetch` fail there.
+- Google documents auto mode and the sandbox for Windows personal accounts only; they are not available on Windows 10,
+  earlier Windows 11 builds, Linux and some containers, or for business accounts. How `read` and `write` jobs behave
+  there has not been tested.
+- `--agy-mode accept-edits` (only with `--mode write`) runs agy's `accept-edits` mode instead: edits, but no
+  commands.
+- `full` passes `--dangerously-skip-permissions`: every tool call is approved and there is no sandbox. Like `full`
+  everywhere, only with the owner's say-so. Unlike Kimi jobs, what a `full` agy job wrote is not read back afterwards.
+
+The sandbox hides your user-profile folders, so each job passes session-only permission rules (`--settings`): it may
+write its own job folder (questions, answers, its temp folder) and its progress-notes folder, plus its `--add-dir`
+folders in `write`, and it may read the bridge's folder and `config.json`, so `phase`, `ask`, `check`, `lease` and
+`release` run inside the sandbox. A sandboxed worker cannot write the lease file, so its runner takes and returns
+slots for it, as for Codex ([SLOTS](SLOTS.md)).
+
+Headless runs cannot ask anyone to approve a tool call. When agy refuses one it ends the turn there with an empty
+answer; the bridge marks the job failed and reports `Antigravity refused: <what>` with a `FIX:` line (send it again
+with `--mode write`, or `full` with the owner's approval). agy's `command(...)` allow rules are ignored on Windows
+except `command(*)` ([agy issue 619](https://github.com/google-antigravity/antigravity-cli/issues/619)), so single
+commands cannot be allowed one by one there.
+
+To use the relay from inside Antigravity rather than as a worker, see [ANTIGRAVITY](ANTIGRAVITY.md).
+
 ## Access modes
 
 | Backend | `read` | `write` (default) | `full` |
@@ -125,6 +180,7 @@ Tests make no real API calls. Claude API jobs are never resumed automatically an
 | Codex | read-only sandbox | workspace-write sandbox for the working directory, `--add-dir` folders and the progress folder, with network | bypasses sandbox and approval prompts; only when explicitly authorised |
 | Kimi and Nous | instruction only | instruction only | instruction only |
 | Claude API | plan mode | acceptEdits for the working directory, authorised `--add-dir` folders and the progress folder; no shell commands but the bridge's own and those in `claude_api_allowed_tools` | bypassPermissions |
+| Antigravity | auto mode in agy's sandbox, writes to the working directory and `--add-dir` folders denied | auto mode in agy's sandbox (or `--agy-mode accept-edits`) | `--dangerously-skip-permissions`, no sandbox |
 
 - Kimi's prompt mode runs without approvals or sandbox enforcement. Its `read` and `write` modes are instructions in
   the brief, not filesystem protection; writes outside the job's folders are flagged afterwards
@@ -140,7 +196,7 @@ Tests make no real API calls. Claude API jobs are never resumed automatically an
 
 ## The relay agents
 
-All twenty-nine relay variants come from one template:
+All thirty-four relay variants come from one template:
 
 | Agent tool name | Delegate profile | Effort |
 |---|---|---|
@@ -173,6 +229,11 @@ All twenty-nine relay variants come from one template:
 | `nous-glm` | `nous-glm` | high |
 | `nous-glm-flash` | `nous-glm-flash` | high |
 | `nous-gemini-argon` | `nous-gemini-argon` | high |
+| `agy-hydrogen` | `agy-hydrogen` | high |
+| `agy-neon-high` | `agy-neon-high` | high |
+| `agy-neon-xhigh` | `agy-neon-xhigh` | xhigh |
+| `agy-carbon` | `agy-carbon` | high |
+| `agy-orchestrator` | `agy-orchestrator` | high |
 
 Plugin installs prefix them with `agent-relay-feed:`. These labels are configured profiles, not promises of model
 availability; check `profiles` before the first delegation. How to install them is in [INSTALL](INSTALL.md).
@@ -180,7 +241,7 @@ availability; check `profiles` before the first delegation. How to install them 
 ## Adding a profile
 
 Edit `PROFILES` near the top of `delegate.py` to change provider model IDs or add a direct-CLI profile. Each entry needs
-`backend` (`codex`, `kimi` or `claude-api`), `model`, `effort` and a display `label`. For example:
+`backend` (`codex`, `kimi`, `claude-api` or `agy`), `model`, `effort` and a display `label`. For example:
 
 ```python
 "reviewer": dict(backend="codex", model="your-model-id", effort="high", label="Reviewer (high)")

@@ -1,9 +1,9 @@
 # Agent Relay Feed
 
-Mission control for the AI coding agents you run on one machine. Hand work to Codex, Kimi, Nous Portal models or Claude
-(on API credits) from Claude Code or a terminal, then watch every agent at once: what stage it is in, whether it is
-stuck, which shared resources it holds, and what it is asking you. Answer its questions while it runs, get one alert
-per outcome on your phone, and have its claims checked before you read "PASS".
+Mission control for the AI coding agents you run on one machine. Hand work to Codex, Kimi, Nous Portal models, Google
+Antigravity or Claude (on API credits) from Claude Code, Antigravity or a terminal, then watch every agent at once:
+what stage it is in, whether it is stuck, which shared resources it holds, and what it is asking you. Answer its
+questions while it runs, get one alert per outcome on your phone, and have its claims checked before you read "PASS".
 
 ![Orbit: running agents, shared slots and finished jobs on one dial](docs/orbit.png)
 
@@ -13,7 +13,8 @@ per outcome on your phone, and have its claims checked before you read "PASS".
 
 - Python 3.10 or newer. Nothing else from PyPI.
 - The backends you want to use, installed and signed in: [Codex CLI](https://developers.openai.com/codex/cli),
-  Kimi CLI (also used for Nous Portal models), or Claude Code with your own API key file for Claude on API credits.
+  Kimi CLI (also used for Nous Portal models), the Antigravity CLI (`agy`, Gemini models on your Google plan, free
+  plan included), or Claude Code with your own API key file for Claude on API credits.
 - Claude Code, if you want to delegate from a Claude Code session. Plain terminal use works without it.
 
 Windows, macOS and Linux are supported. Model names in the profiles are configuration, not a promise of availability.
@@ -74,7 +75,8 @@ All documentation:
 | [CLI](docs/CLI.md) | Every command and option |
 | [SUPERVISING](docs/SUPERVISING.md) | Running many agents from one session |
 | [FEED](docs/FEED.md) | Feed, mission control, Orbit, review page, PIN, alerts, Claude Code subagents |
-| [BACKENDS](docs/BACKENDS.md) | Codex, Kimi, Nous Portal, Claude API credits, profiles |
+| [BACKENDS](docs/BACKENDS.md) | Codex, Kimi, Nous Portal, Claude API credits, Google Antigravity, profiles |
+| [ANTIGRAVITY](docs/ANTIGRAVITY.md) | Using the relay from inside Antigravity |
 | [SLOTS](docs/SLOTS.md) | Shared resources, shared state, giving way to the owner |
 | [CONFIG](docs/CONFIG.md) | The optional config file, key by key |
 | [INTERNALS](docs/INTERNALS.md) | Job storage, the detached runner, how stages are read |
@@ -86,6 +88,8 @@ All documentation:
 - Kimi (and so every Nous model) has no sandbox: its `read` and `write` modes are instructions in the brief. Writes
   outside the job's folders are flagged afterwards, not prevented.
 - Claude API jobs need the owner's approval for each run and use tool permissions, not an operating-system sandbox.
+- Antigravity `read` and `write` run in agy's own sandbox (auto mode); `full` turns it off. A tool call it refuses
+  ends the job with a `FIX:` line, because headless runs cannot ask for approval.
 - Every brief tells the worker not to commit, push, publish, send messages, launch games or drive the desktop unless
   asked. That is an instruction, not a security boundary: state your limits and review the work.
 - Workers' reports are claims. The automatic checks are a first pass, not proof.

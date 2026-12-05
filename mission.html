@@ -10,7 +10,7 @@
 :root {
   --bg: #060a12; --bg2: #0a101c; --panel: rgba(13, 20, 34, .82); --line: rgba(120, 190, 255, .16);
   --line2: rgba(120, 190, 255, .32); --ink: #e8eef8; --muted: #7f8da6; --dim: #4c5870;
-  --chrome: #63d6ff; --claude: #f0906c; --gpt: #3fd3a4; --kimi: #6f9dff; --api: #f2b84b;
+  --chrome: #63d6ff; --claude: #f0906c; --gpt: #3fd3a4; --kimi: #6f9dff; --api: #f2b84b; --agy: #a5e868;
   --amber: #f2b84b; --red: #ff6b6b; --violet: #b592ff; --green: #49e08f;
   --sync: 0s;
 }
@@ -202,6 +202,7 @@ function prov(j) {
   if (j.backend === 'codex') return {tag: 'GPT', c: 'var(--gpt)'};
   if (j.backend === 'kimi' && j.provider !== 'nous') return {tag: 'KIMI', c: 'var(--kimi)'};
   if (j.backend === 'claude-api') return {tag: 'API', c: 'var(--api)'};
+  if (j.backend === 'agy') return {tag: 'AGY', c: 'var(--agy)'};
   if (j.provider === 'nous') return {tag: 'NOUS', c: 'var(--violet)'};
   if (j.backend === 'shell') return {tag: 'CMD', c: 'var(--chrome)'};
   return {tag: 'AGENT', c: 'var(--chrome)'};

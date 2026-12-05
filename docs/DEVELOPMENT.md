@@ -15,6 +15,10 @@ claude plugin validate .claude-plugin/marketplace.json
 packaging, not provider login or model access or runtime path expansion. Before publishing, load the plugin in a
 current Claude Code session and smoke-test one authorised read-only task and the feed command.
 
+With the Antigravity CLI installed, `agy plugin validate .` checks the Antigravity manifest and skills. It reports
+errors for `agents/*.md` (Claude Code relay definitions, which Antigravity skips) and warnings for the shadowed
+`skills/` and `AGENTS.md`; anything else is a real problem. It should end with `skills 2`.
+
 Tests use only the standard library and temporary directories inside the checkout. They start from a throwaway folder,
 so they never read or change your real jobs, slots or saved shared state, and they make no provider calls.
 

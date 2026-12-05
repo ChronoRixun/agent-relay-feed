@@ -75,3 +75,30 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(manifest['author'], {'name': 'ChronoRixun'})
         self.assertTrue((source / 'skills' / 'feed' / 'SKILL.md').is_file())
         self.assertTrue((source / 'skills' / 'delegate' / 'SKILL.md').is_file())
+
+
+class AntigravityPluginTests(unittest.TestCase):
+    def test_manifest_matches_the_claude_plugin_and_names_its_own_skills(self):
+        manifest = json.loads((ROOT / '.antigravity-plugin' / 'plugin.json').read_text(encoding='utf-8'))
+        claude = json.loads((ROOT / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))
+        for key in ('name', 'version', 'license', 'author'):
+            self.assertEqual(manifest[key], claude[key], key)
+        self.assertRegex(manifest['name'], r'^[a-z0-9]+(-[a-z0-9]+)*$')     # agy plugin validate --strict
+        skills = ROOT / manifest['skills']
+        self.assertEqual(sorted(p.name for p in skills.iterdir()), ['delegate', 'feed'])
+
+    def test_skills_find_the_bridge_without_claude_code_variables(self):
+        skills = ROOT / 'antigravity' / 'skills'
+        for folder in skills.iterdir():
+            text = (folder / 'SKILL.md').read_text(encoding='utf-8')
+            with self.subTest(skill=folder.name):
+                front = text.split('---')[1]
+                self.assertIn(f'name: {folder.name}\n', front)             # Antigravity: the name is the folder's
+                self.assertIn('description: ', front)
+                self.assertNotIn('CLAUDE_PLUGIN_ROOT', text)
+                self.assertIn(f'<root>/antigravity/skills/{folder.name}/SKILL.md', text)
+                # "three folders up" from SKILL.md is the plugin root, which holds the scripts it runs
+                self.assertEqual((folder / 'SKILL.md').resolve().parents[3], ROOT.resolve())
+                for script in ('delegate.py', 'feed.py'):
+                    if f'<root>/{script}' in text:
+                        self.assertTrue((ROOT / script).is_file())

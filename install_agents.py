@@ -70,6 +70,23 @@ SPECS = [
     dict(name="nous-gemini-argon", profile="nous-gemini-argon",
          about="Google Gemini 4 Argon: frontier reasoning from a lab not otherwise used; the expensive tier, so "
                "use it for reviews of plans, diffs and conclusions, not long builds."),
+    # Google Antigravity models, run by the Antigravity CLI on the owner's Google account and plan quota
+    dict(name="agy-hydrogen", profile="agy-hydrogen",
+         about="Google Gemini 4 Hydrogen through Antigravity: the model of Antigravity's free plan (a weekly "
+               "quota, no money); routine coding, chores, file and log triage, and a second look from Google's "
+               "family."),
+    dict(name="agy-neon-high", profile="agy-neon-high",
+         about="Google Gemini 4 Neon at high effort through Antigravity: needs a Google AI Pro or Ultra plan; "
+               "harder coding, longer tasks and second opinions."),
+    dict(name="agy-neon-xhigh", profile="agy-neon-xhigh",
+         about="Google Gemini 4 Neon at extra-high effort through Antigravity: needs a Google AI Pro or Ultra "
+               "plan; the deepest Neon reasoning, for hard design and debugging."),
+    dict(name="agy-carbon", profile="agy-carbon",
+         about="Google Gemini 4 Carbon through Antigravity: needs a Google AI Pro or Ultra plan; Google's "
+               "strongest model, for the hardest problems and reviews of plans, diffs and conclusions."),
+    dict(name="agy-orchestrator", profile="agy-orchestrator",
+         about="Antigravity's Orchestrator (Gemini 4 Neon) through Antigravity: needs a Google AI Pro or Ultra "
+               "plan; plans and splits large tasks across its own subagents."),
 ]
 
 SANDBOX_NOTE = {
@@ -85,6 +102,12 @@ SANDBOX_NOTE = {
                    "Never invent an approval or read, create or copy API keys; the runner loads the configured key file."),
     "codex": ("`read` uses Codex's read-only sandbox, and `write` allows writes inside `--cwd`, "
               "`--add-dir` folders and the progress folder (network allowed). `full` turns the sandbox off."),
+    "agy": ("`read` and `write` run Antigravity's auto mode in its Windows sandbox: edits and safe, reversible "
+            "commands are approved, and `read` also denies writes to `--cwd` and `--add-dir` folders. `write` "
+            "may take `--agy-mode accept-edits` (edits, but no commands) when the caller asks for it. Headless "
+            "runs cannot ask for approval, so a refused tool call ends the turn and the job reports what was "
+            "refused. `full` approves every tool call and turns the sandbox off. Uses the owner's Antigravity "
+            "plan quota, not money; models other than Gemini 4 Hydrogen need a Google AI Pro or Ultra plan."),
     "kimi": ("Kimi has no sandbox in this mode: commands and edits run without approval prompts. "
              "`read` and `write` are instructions, not enforced limits. Copy the caller's limits exactly."),
 }
@@ -192,6 +215,7 @@ def generate(spec, home=None, delegate=None, python=None, *, plugin=False):
     prof = PROFILES[spec["profile"]]
     effort = spec.get("effort", prof["effort"])
     model_line = (f"{prof['label']} from Nous Portal, running in the Kimi CLI" if prof.get("provider") == "nous"
+                  else f"{prof['model']} at {effort} effort, running in the Antigravity CLI (agy)" if prof["backend"] == "agy"
                   else f"{prof['model']} at {effort} effort, running in the {prof['backend']} CLI")
     description = (f"External worker: {model_line}. Give it a self-contained brief with goal, "
                    "working directory, paths, evidence, constraints, permitted edits and the report you want. "
@@ -200,6 +224,10 @@ def generate(spec, home=None, delegate=None, python=None, *, plugin=False):
         description = spec["about"] + " " + description
     if prof["backend"] == "kimi":
         description += " Kimi runs unsandboxed without approval prompts."
+    if prof["backend"] == "agy":
+        description += (" Uses the owner's Google Antigravity plan quota"
+                        + (" (the free plan has this model)." if prof.get("plan") == "free"
+                           else "; needs a Google AI Pro or Ultra plan."))
     if prof.get("provider") == "nous":
         description += (" Billed to Nous Portal credits (small monthly budget) with a per-job spend cap; "
                         "pass --max-usd only if the caller sets one.")

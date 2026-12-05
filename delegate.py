@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 ChronoRixun
 """Agent Relay Feed: bridge that lets Claude Code sessions and subagents hand work to external coding
-agents (Codex, Kimi and Claude Code via API credits) and collect their final report.
+agents (Codex, Kimi, Google Antigravity and Claude Code via API credits) and collect their final report.
 
 Jobs run in a detached runner process, so a job outlives any single Bash call.
 `run` waits up to --wait seconds; if the job is still going it reports
@@ -108,6 +108,18 @@ PROFILES = {
                            label="GLM 5.3 Flash (Nous)"),
     "nous-gemini-argon": dict(backend="kimi", provider="nous", model="nous/gemini-4-argon", effort="high",
                               label="Gemini 4 Argon (Nous)"),
+    # Google Antigravity models, run by the Antigravity CLI (agy) on the owner's Google account. `plan` says which
+    # Antigravity plan the model needs: the free plan has only Gemini 4 Hydrogen.
+    "agy-hydrogen": dict(backend="agy", model="gemini-4-hydrogen-high", effort="high", plan="free",
+                         label="Gemini 4 Hydrogen (Antigravity)"),
+    "agy-neon-high": dict(backend="agy", model="gemini-4-neon-high", effort="high", plan="pro",
+                          label="Gemini 4 Neon (Antigravity)"),
+    "agy-neon-xhigh": dict(backend="agy", model="gemini-4-neon-xhigh", effort="xhigh", plan="pro",
+                           label="Gemini 4 Neon (Antigravity)"),
+    "agy-carbon": dict(backend="agy", model="gemini-4-carbon-high", effort="high", plan="pro",
+                       label="Gemini 4 Carbon (Antigravity)"),
+    "agy-orchestrator": dict(backend="agy", model="gemini-pro-orchestrator-neon", effort="high", plan="pro",
+                             label="Orchestrator, Neon (Antigravity)"),
 }
 
 HOME = Path.home()
@@ -455,6 +467,20 @@ def find_kimi():
     raise RuntimeError("kimi CLI not found (npm install -g @moonshot-ai/kimi-code)")
 
 
+def find_agy():
+    """The Antigravity CLI: DELEGATE_AGY, then `agy` on PATH, then its default install folder."""
+    env = os.environ.get("DELEGATE_AGY")
+    if env:
+        return env
+    found = shutil.which("agy")
+    if found:
+        return found
+    default = Path(os.environ.get("LOCALAPPDATA", str(HOME / "AppData" / "Local"))) / "agy" / "bin" / "agy.exe"
+    if default.exists():
+        return str(default)
+    raise RuntimeError("Antigravity CLI (agy) not found: install it, or set DELEGATE_AGY to agy.exe")
+
+
 # ---------------------------------------------------------------- command building
 
 
@@ -502,6 +528,51 @@ def build_codex_cmd(meta, jd):
     if meta.get("resume_session"):
         return [exe, "exec", "resume", meta["resume_session"], *common, "-"]
     return [exe, "exec", *common, "-C", meta["cwd"], "-"]
+
+
+AGY_WRITE_MODES = ("auto", "accept-edits")
+
+
+def agy_settings(meta, jd):
+    """Session-only settings: the sandbox may write the job's own folder (questions, answers, temp
+    files) and the progress-notes folder, which it otherwise cannot see because they are in the
+    user profile."""
+    folders = [str(jd), str(Path(meta["progress_file"]).parent)]
+    rules = {"allow": [f"write_file({f})" for f in folders + (meta.get("add_dirs", []) if meta["mode"] != "read" else [])]}
+    # the worker runs the bridge's own phase / ask / check commands: it must be able to read the bridge
+    rules["allow"] += [f"read_file({Path(__file__).resolve().parent})", f"read_file({DELEGATE_ROOT / 'config.json'})"]
+    if meta["mode"] == "read":         # auto mode would edit the working folder; a read job may not
+        rules["deny"] = [f"write_file({d})" for d in [meta["cwd"], *meta.get("add_dirs", [])]]
+    return json.dumps({"permissions": rules})
+
+
+def build_agy_cmd(meta, jd):
+    """agy in print mode. The prompt goes in on stdin as one stream-json message (no command-line
+    length limit), and the events come back as stream-json. Modes: read = auto in the sandbox with
+    the working folders denied for writes (agy's plan mode cannot run commands at all); write = auto
+    in the sandbox (edits and safe, reversible commands), or accept-edits (edits, no commands) when
+    the job was started with --agy-mode accept-edits; full = every tool call approved, no sandbox."""
+    exe = find_agy()
+    cmd = [sys.executable, exe] if exe.lower().endswith(".py") else [exe]     # .py: the tests' fake CLI
+    cmd += ["--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--model", meta["model"]]
+    if meta.get("effort"):
+        cmd += ["--effort", meta["effort"]]
+    mode = meta["mode"]
+    if mode == "full":
+        cmd.append("--dangerously-skip-permissions")
+    else:
+        cmd += ["--mode", "auto" if mode == "read" else meta.get("agy_mode") or "auto", "--sandbox",
+                "--settings", agy_settings(meta, jd)]
+    for d in meta["add_dirs"]:
+        cmd += ["--add-dir", d]
+    if meta.get("resume_session"):
+        cmd += ["--conversation", meta["resume_session"]]
+    return cmd
+
+
+def agy_input(prompt_text):
+    """The one stream-json message agy reads from stdin."""
+    return json.dumps({"event": "user", "message": {"content": prompt_text}}) + "\n"
 
 
 def build_kimi_cmd(meta, jd, prompt_text):
@@ -566,6 +637,18 @@ def parse_events(backend, path):
                 errors.append(item.get("message", ""))
             elif ev.get("type") in ("turn.failed", "error"):
                 errors.append(json.dumps(ev.get("error") or ev)[:2000])
+        elif backend == "agy":
+            payload = ev.get(ev.get("event") or "") if isinstance(ev.get(ev.get("event") or ""), dict) else {}
+            session = ev.get("conversation_id") or payload.get("conversation_id") or session
+            if ev.get("event") == "result":
+                last_msg = payload.get("response") or last_msg
+                denied = [d for d in payload.get("denied_actions") or [] if isinstance(d, dict)]
+                if denied:
+                    errors.append(agy_denied_text(denied))
+                if payload.get("status") not in (None, "SUCCESS"):
+                    err = payload.get("error")
+                    errors.append(f"Antigravity status {payload.get('status')}: "
+                                  + (err.get("message", json.dumps(err)) if isinstance(err, dict) else str(err or "no detail")))
         elif backend == "claude-api":
             session = ev.get("session_id") or session
             if ev.get("type") == "result":
@@ -583,9 +666,39 @@ def parse_events(backend, path):
     return session, last_msg, errors
 
 
+def agy_denied_text(denied):
+    """What a headless agy run refused, and how to let it through."""
+    what = ", ".join(sorted({f"{d.get('action')} ({d.get('display_name')})" for d in denied}))
+    return (f"Antigravity refused: {what}; headless runs cannot ask for approval, and the turn ended there. "
+            "FIX: send the job again with --mode write (auto mode runs safe, reversible commands in the sandbox), "
+            "or --mode full only with the owner's approval.")
+
+
+def agy_tool_text(info):
+    """`run_command: <command line>` or `<tool>: <first argument>` for an agy tool step."""
+    params = info.get("parameters") or {}
+    if not isinstance(params, dict):
+        params = {}
+    value = params.get("CommandLine") or next((v for v in params.values() if isinstance(v, str) and v.strip()), "")
+    return f"{info.get('name') or '?'}: {one_line(value, 300)}" if value else str(info.get("name") or "?")
+
+
 def summarize_event(backend, ev):
     if backend == "claude-api":
         return claude_api.summarize(ev)
+    if backend == "agy":
+        kind = ev.get("event")
+        payload = ev.get(kind) if isinstance(ev.get(kind), dict) else {}
+        if kind == "init":
+            return f"session {ev.get('conversation_id')} (permission mode {payload.get('permission_mode')})"
+        if kind == "result":
+            u = payload.get("usage") or {}
+            status = payload.get("status")
+            if status != "SUCCESS":
+                err = payload.get("error")
+                return f"ERROR {status}: {one_line(err.get('message') if isinstance(err, dict) else err, 400)}"
+            return f"turn completed (input {u.get('input_tokens')} / output {u.get('output_tokens')} tokens)"
+        return None        # step updates are summarised by ActivityTail, which keeps the text across them
     if backend == "codex":
         t = ev.get("type")
         if t == "thread.started":
@@ -642,6 +755,9 @@ class ActivityTail:
         self.offset = 0
         self.session = None
         self.wanted = {}        # resource -> how many slots this (sandboxed) worker is waiting for
+        self.agy_text = {}      # agy: text so far of each agent_response step
+        self.agy_started = set()    # agy: tool steps already announced
+        self.sandboxed = self.backend == "codex" or (self.backend == "agy" and meta.get("mode") != "full")
 
     def worker_said(self, text, starting=False, finished=False):
         verb, body = worker_command(text)
@@ -656,7 +772,7 @@ class ActivityTail:
             journal(self.jd, "phase", body)
         elif verb == "check" and finished:
             journal(self.jd, "checked")
-        elif self.backend == "codex" and body and verb in ("lease", "release"):
+        elif self.sandboxed and body and verb in ("lease", "release"):
             # A sandboxed worker cannot write the lease file, so its runner takes and returns
             # slots for it; the worker's own command just waits to see the grant. Unsandboxed
             # workers do both themselves.
@@ -703,6 +819,8 @@ class ActivityTail:
                 continue
             if self.backend == "codex" and ev.get("type") == "thread.started":
                 self.session = ev.get("thread_id")
+            if self.backend == "agy":
+                lines += self.agy_step(ev, stamp)
             # A worker talks to the bridge by running `delegate.py phase|ask|check ...`. Only its own
             # commands count, never text it merely wrote. Codex announces a command when it starts
             # (a question must be seen while the worker is still waiting on it) and again when it
@@ -719,6 +837,36 @@ class ActivityTail:
         if lines:
             with open(self.dst, "a", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
+
+    def agy_step(self, ev, stamp):
+        """Activity lines from one agy event. A tool step is announced while it runs (a question
+        must be seen while the worker waits on it) and logged when it ends; text arrives in pieces."""
+        if ev.get("event") == "init" and ev.get("conversation_id"):
+            self.session = ev["conversation_id"]
+        step = ev.get("step_update") if ev.get("event") == "step_update" else None
+        if not isinstance(step, dict):
+            return []
+        index, kind, state = step.get("step_index"), step.get("step_type"), step.get("state")
+        out = []
+        if kind == "agent_response":
+            self.agy_text[index] = self.agy_text.get(index, "") + str(step.get("text_delta") or "")
+            if state == "DONE" and self.agy_text.get(index, "").strip():
+                out.append(f"{stamp}  message: {one_line(self.agy_text.pop(index), 400)}")
+        elif kind == "tool":
+            info = step.get("tool_info") if isinstance(step.get("tool_info"), dict) else {}
+            info = dict(info, name=info.get("name") or step.get("tool_name"))
+            text = agy_tool_text(info)
+            if index not in self.agy_started and info.get("parameters"):
+                self.agy_started.add(index)
+                self.worker_said(text, starting=True)
+            if state in ("DONE", "ERROR"):
+                err = info.get("error") if isinstance(info.get("error"), dict) else None
+                if state == "ERROR" and not err:
+                    err = {"type": "refused or failed", "message": "see the result's denied actions"}
+                out.append(f"{stamp}  tool {text}" + (f"  [error {err.get('type')}: {one_line(err.get('message'), 200)}]"
+                                                      if err else ""))
+                self.worker_said(text, finished=True)
+        return out
 
 
 CHECKPOINT_TEXT = ("TIME LIMIT: this job will be stopped in about {minutes} minutes. Do not start new work. "
@@ -1061,6 +1209,10 @@ def cmd_runner(args):
             if os.name == "nt" and meta["mode"] != "full":
                 env["PATH"] = os.pathsep.join(
                     p for p in env.get("PATH", "").split(os.pathsep) if "windowsapps" not in p.lower())
+        elif meta["backend"] == "agy":
+            cmd = build_agy_cmd(meta, jd)
+            (jd / "agy-input.jsonl").write_text(agy_input(prompt_text), encoding="utf-8")
+            stdin = open(jd / "agy-input.jsonl", "rb")
         else:
             cmd = build_kimi_cmd(meta, jd, prompt_text)
             if meta.get("provider") == "nous":
@@ -1284,12 +1436,24 @@ def cmd_run(args):
     if not prof:
         sys.exit(f"error: unknown agent {args.profile!r}; choose from {', '.join(PROFILES)}")
     cli_version = None
+    if getattr(args, "agy_mode", None):
+        if prof["backend"] != "agy":
+            sys.exit("error: --agy-mode applies only to Antigravity (agy-*) profiles")
+        if args.mode != "write":
+            sys.exit("error: --agy-mode applies only to --mode write")
     if prof["backend"] == "claude-api":
         if not (args.approved or "").strip():
             sys.exit("error: Claude API runs require --approved \"<who/when/why>\" for this specific run")
         try:
             claude_api.read_key(CONFIG)  # refuse before creating a job; runner rereads in its own process
             cli_version = claude_api.preflight()     # a missing or broken CLI fails here, not in the queue
+        except RuntimeError as e:
+            sys.exit(f"error: {e}")
+    elif prof["backend"] == "agy":
+        if args.approved or args.max_usd is not None:
+            sys.exit("error: --approved and --max-usd do not apply to Antigravity profiles (they use your Google plan's quota)")
+        try:
+            find_agy()
         except RuntimeError as e:
             sys.exit(f"error: {e}")
     elif prof.get("provider") == "nous":
@@ -1348,7 +1512,8 @@ def cmd_run(args):
                           max_minutes=args.max_minutes, name=getattr(args, "name", None), effort=args.effort,
                           approved=args.approved, max_usd=args.max_usd, after=after, resume_meta=pmeta_for_resume,
                           after_ok=bool(getattr(args, "after_ok", False)),
-                          extra=dict(cli_version=cli_version) if prof["backend"] == "claude-api" else None)
+                          extra=dict(cli_version=cli_version) if prof["backend"] == "claude-api"
+                          else dict(agy_mode=args.agy_mode) if getattr(args, "agy_mode", None) else None)
     if after:
         save_json(jd / "status.json", dict(state="queued", queued=time.time()))
         journal(jd, "queued", ", ".join(after))
@@ -2864,6 +3029,9 @@ def main():
                    help="file to put before the brief, such as a project brief (repeatable)")
     r.add_argument("--effort")
     r.add_argument("--add-dir", action="append", default=[])
+    r.add_argument("--agy-mode", choices=AGY_WRITE_MODES,
+                   help="Antigravity profiles in write mode: auto (default; edits plus sandboxed safe commands) or "
+                        "accept-edits (file edits only)")
     r.add_argument("--resume", metavar="JOB_ID")
     r.add_argument("--after", action="append", metavar="JOB_ID",
                    help="queue this job until that job (or agent-<id> Claude subagent) has ended; repeatable")
