@@ -49,8 +49,8 @@ import nous
 import leases
 import notify
 import results
-from delegate_config import (CONFIG, TRANSIENT, ignored_activity_path, lease_count, repetition, shorten_paths,
-                             worker_command)
+from delegate_config import (CONFIG, TRANSIENT, ignored_activity_path, lease_count, lease_options, repetition,
+                             shorten_paths, worker_command)
 
 PROFILES = {
     "claude-api-opus": dict(backend="claude-api", model="claude-opus-5-5", effort="high",
@@ -777,7 +777,7 @@ class ActivityTail:
             # slots for it; the worker's own command just waits to see the grant. Unsandboxed
             # workers do both themselves.
             if verb == "lease" and starting:
-                self.wanted[body] = lease_count(text)
+                self.wanted[body] = lease_options(text) if body == leases.QUIET else lease_count(text)
                 self.grant()
             elif verb == "lease" and finished:
                 self.wanted.pop(body, None)     # it stopped waiting; it asks again if it still wants it
@@ -790,7 +790,8 @@ class ActivityTail:
         waiting = {}
         for resource, count in sorted(self.wanted.items()):
             try:
-                got = take_slot(resource, self.jd.name, count=count)
+                got = (take_slot(resource, self.jd.name, minutes=count["minutes"], kinds=count["kinds"])
+                       if isinstance(count, dict) else take_slot(resource, self.jd.name, count=count))
             except OSError as e:
                 got = dict(ok=False, reason=f"lease file unavailable: {e}")
             if got["ok"] or got.get("unknown"):
@@ -875,6 +876,10 @@ CHECKPOINT_TEXT = ("TIME LIMIT: this job will be stopped in about {minutes} minu
                    "unfinished under open. A clean partial result is worth more than being cut off mid-step.")
 YIELD_TEXT = ("YIELD NOW: the owner of this machine has started {programs}. Stop using {resource} at once: close "
               "what you launched with it, then release it. Do other work, and lease it again later.")
+QUIET_WARN_S = 5 * 60
+QUIET_END_TEXT = ("QUIET WINDOW ENDING: your quiet window ends by itself in about {minutes} minutes, and every slot "
+                  "that came with it goes back then. Finish or stop what needs it now; release it early with "
+                  "`release quiet` if you are done.")
 
 
 class Minder:
@@ -892,6 +897,7 @@ class Minder:
         self.extended = False
         self.yielded = set()
         self.next_yield_check = 0
+        self.quiet_warned = None    # the end time of the quiet window the worker was warned about
 
     def _read_since(self, t):
         return any(e.get("kind") in ("phase", "checked") and e.get("t", 0) >= t for e in read_journal(self.jd))
@@ -917,7 +923,19 @@ class Minder:
         if now >= self.next_yield_check:
             self.next_yield_check = now + 10
             self.check_yield()
+            self.check_quiet(now)
         return None
+
+    def check_quiet(self, now):
+        """Warn the worker once, a few minutes before its quiet window ends by itself."""
+        try:
+            q = leases.quiet_held(DELEGATE_ROOT, self.jd.name, job_running, now)
+        except OSError:
+            return
+        if q and q["until"] != self.quiet_warned and now >= q["until"] - min(QUIET_WARN_S, q["minutes"] * 30):
+            self.quiet_warned = q["until"]
+            send(self.jd, "tell", QUIET_END_TEXT.format(minutes=max(1, round((q["until"] - now) / 60))))
+            journal(self.jd, "quiet-ending")
 
     def check_yield(self):
         for resource, spec in CONFIG["resources"].items():
@@ -1633,6 +1651,9 @@ def cmd_bg(args):
     spawn_runner(jd, meta)
     me = f'python "{Path(__file__).as_posix()}"'
     out(f"STARTED: {jd.name} (background command" + (f", holds {', '.join(wanted)}" if wanted else "") + ")")
+    for line in quiet_lines():
+        # background commands take no slot unless --lease says so, so a quiet window does not stop them
+        out(line.strip() + ": do not start CPU-heavy work until it ends")
     out(f"OUTPUT LOG: {jd / 'output.log'}")
     out("It runs outside your session and survives it. Do NOT start a timer, sleep loop or background shell to "
         "watch it. Either:")
@@ -2158,7 +2179,17 @@ def owner_programs(names):
     return sorted(set(found))
 
 
-def take_slot(resource, holder, job=True, count=1):
+def quiet_kinds():
+    """The resources a quiet window takes unless it names others: those marked "quiet": true."""
+    return [name for name, spec in CONFIG["resources"].items() if spec.get("quiet")]
+
+
+def take_slot(resource, holder, job=True, count=1, minutes=None, kinds=None):
+    if resource == leases.QUIET:
+        kinds = kinds or quiet_kinds()
+        return leases.quiet_acquire(
+            DELEGATE_ROOT, CONFIG["resources"], holder, kinds, minutes, job=job, is_job_alive=job_running,
+            blocked=lambda: sorted({p for k in kinds for p in owner_programs((CONFIG["resources"].get(k) or {}).get("yield_to"))}))
     spec = CONFIG["resources"].get(resource) or {}
     return leases.acquire(DELEGATE_ROOT, CONFIG["resources"], resource, holder, job=job, count=count,
                           is_job_alive=job_running, blocked=lambda: owner_programs(spec.get("yield_to")))
@@ -2208,6 +2239,11 @@ def resource_rules(job):
               "prints NOT YET, do work that does not need the slot, then run it again. Release a slot as "
               "soon as you are done with it; anything you still hold is released when the job ends. "
               "If one task needs several slots of a resource at once, add --count N."]
+    if quiet_kinds():
+        lines.append(f"Only if your brief asks for a quiet window (nothing else compiling or running, for example "
+                     f"a timing run): `{command} lease --job {job} quiet --max-minutes M` takes every slot of "
+                     f"{', '.join(quiet_kinds())} at once for M minutes, waiting until all are free; "
+                     f"`release --job {job} quiet` gives them back.")
     return "\n".join(lines)
 
 
@@ -2233,6 +2269,8 @@ def cmd_lease(args):
             "without a slot; say so in your report.")
         return
     wait_s = CONFIG["ask_wait_seconds"] if args.wait is None else args.wait
+    if resource == leases.QUIET:
+        return lease_quiet(args, holder, is_job, wait_s)
     count = max(1, getattr(args, "count", None) or 1)
     since, direct, reason = time.time(), True, None
     while True:
@@ -2264,6 +2302,44 @@ def cmd_lease(args):
         "lease command again.")
 
 
+def lease_quiet(args, holder, is_job, wait_s):
+    """`lease quiet --max-minutes M [--kinds a,b]`: every slot of several resources at once (see
+    leases.quiet_acquire). While it waits, its place in the queue holds new leases of those
+    resources back; asking again keeps the place."""
+    minutes = getattr(args, "max_minutes", None)
+    kinds = [k.strip() for k in (getattr(args, "kinds", None) or "").split(",") if k.strip()]
+    if minutes is None:
+        out(f"NOT GRANTED: a quiet window needs --max-minutes M (1 to {leases.QUIET_MAX_MINUTES}); it ends by itself then.")
+        return
+    since, direct = time.time(), True
+    while True:
+        got = None
+        if direct:
+            try:
+                got = take_slot(leases.QUIET, holder, job=is_job, minutes=minutes, kinds=kinds)
+            except OSError:
+                direct = False          # sandboxed worker: its runner asks for it
+        if got is None:
+            q = leases.quiet_held(DELEGATE_ROOT, holder, job_running)
+            waiting = load_json(JOBS_ROOT / holder / "lease.wait", {}) or {}
+            got = (dict(ok=True, until=q["until"], kinds=q["kinds"]) if q else
+                   dict(ok=False, reason=waiting.get(leases.QUIET) or "queued"))
+        if got["ok"]:
+            left = max(1, round((got["until"] - time.time()) / 60))
+            out(f"GRANTED: quiet window until {time.strftime('%H:%M', time.localtime(got['until']))} ({left} min): "
+                f"every slot of {', '.join(got['kinds'])} is yours, and nobody else gets one meanwhile. It ends by "
+                "itself then; give it back sooner with `release quiet`.")
+            return
+        if got.get("unknown"):
+            out(f"NOT GRANTED: {got['reason']}.")
+            return
+        if time.time() - since >= wait_s:
+            break
+        time.sleep(min(ASK_POLL_S, max(0.05, wait_s)))
+    out(f"NOT YET: quiet window {got['reason']}. Your place in the queue is kept, and new leases of those resources "
+        "wait behind it, as long as you run the same lease command again within 15 minutes.")
+
+
 def cmd_release(args):
     holder, _is_job = _holder(args)
     if not holder:
@@ -2278,6 +2354,54 @@ def cmd_release(args):
         out("ok: the slot is released for you.")       # sandboxed worker: its runner does it
 
 
+def quiet_rows(now=None):
+    try:
+        return leases.quiet_snapshot(DELEGATE_ROOT, job_running, now)
+    except (OSError, ValueError):
+        return []
+
+
+def quiet_lines(now=None, doing=lambda holder: ""):
+    """One line per quiet window held or queued: who holds it and for how long, or what it waits for."""
+    now = time.time() if now is None else now
+    lines = []
+    for q in quiet_rows(now):
+        kinds = ", ".join(q["kinds"])
+        if q["granted"]:
+            left = max(1, round((q["until"] - now) / 60))
+            lines.append(f"  QUIET: held by {q['holder']} ({kinds}), {left} min left")
+        else:
+            on = "; ".join(f"{k}: " + ", ".join(f"{h}{doing(h)}" for h in hs) for k, hs in q["waiting_on"].items())
+            lines.append(f"  QUIET: queued for {q['holder']} ({kinds}, {q['minutes']} min) since "
+                         f"{fmt_secs(now - (q['since'] or now))} ago; waiting on "
+                         + (on or "nothing: granted on its next try"))
+    return lines
+
+
+def compiler_warning():
+    """A board line when compiler programs run while nobody holds `build`, else None."""
+    names = {n.casefold() for n in CONFIG["compiler_processes"]}
+    if "build" not in CONFIG["resources"] or not names:
+        return None
+    try:
+        if leases.snapshot(DELEGATE_ROOT, {"build": CONFIG["resources"]["build"]}, job_running)[0]["held"]:
+            return None
+    except (OSError, ValueError, IndexError):
+        return None
+    import feed
+    if time.time() - _owner_programs["at"] > 10:
+        _owner_programs.update(at=time.time(), list=feed.read_processes())
+    seen = {}
+    for _pid, name, _path in _owner_programs["list"]:
+        base = name.casefold().removesuffix(".exe")
+        if base in names:
+            seen[base] = seen.get(base, 0) + 1
+    if not seen:
+        return None
+    return ("  WARN: compilers running while nobody holds build: "
+            + ", ".join(f"{n} x{c}" for n, c in sorted(seen.items())))
+
+
 def slot_lines(now=None):
     now = time.time() if now is None else now
     lines = []
@@ -2290,6 +2414,11 @@ def slot_lines(now=None):
             stage[holder] = one_line(phase_info(jd)["phase"], 40) if jd is not None else None
         return f", {stage[holder]}" if stage[holder] else ""
 
+    lines += quiet_lines(now, doing)
+    queued = {}         # resource -> the quiet window queued on it
+    for q in quiet_rows(now):
+        for k in q["kinds"] if not q["granted"] else []:
+            queued.setdefault(k, q["holder"])
     for r in leases.snapshot(DELEGATE_ROOT, CONFIG["resources"], job_running, now):
         holders = ", ".join(f"{h['holder']} ({fmt_secs(now - (h['since'] or now))}{doing(h['holder'])})"
                             for h in r["held"]) or "free"
@@ -2297,6 +2426,8 @@ def slot_lines(now=None):
         if r["waiting"]:
             line += f" | {len(r['waiting'])} WAITING: " + ", ".join(
                 f"{w['holder']} ({fmt_secs(now - (w['since'] or now))})" for w in r["waiting"])
+            if r["name"] in queued:
+                line += f" (behind the quiet window for {queued[r['name']]})"
         last = r["restored"]
         if r["baseline"]:
             line += (f" | shared state saved {fmt_secs(now - r['baseline'])} ago, "
@@ -2320,6 +2451,9 @@ def cmd_slots(_args):
     out("SLOTS:")
     for line in slot_lines():
         out(line)
+    warning = compiler_warning()
+    if warning:
+        out(warning)
     for name, spec in CONFIG["resources"].items():
         busy = owner_programs(spec.get("yield_to"))
         if busy:
@@ -2492,6 +2626,9 @@ def cmd_board(args):
         out("SLOTS:")
         for line in slot_lines(now):
             out(line)
+        warning = compiler_warning()
+        if warning:
+            out(warning)
     if finished:
         out("FINISHED:")
         for _ended, line in sorted(finished, reverse=True)[:8]:
@@ -3084,7 +3221,10 @@ def main():
     le.add_argument("--as", dest="holder", help="holder name when not running inside a job")
     le.add_argument("--wait", type=float)
     le.add_argument("--count", type=int, default=1, help="how many slots of the resource (all or none)")
-    le.add_argument("resource")
+    le.add_argument("--max-minutes", type=float, help="quiet only: how long the window lasts; it ends by itself then")
+    le.add_argument("--kinds", help="quiet only: the resources to reserve, comma-separated (default: those marked "
+                                    "\"quiet\": true in the config)")
+    le.add_argument("resource", help="a configured resource, or `quiet` for every slot of several resources at once")
     le.set_defaults(fn=cmd_lease)
 
     rl = sub.add_parser("release", help="give a slot back (all of the holder's slots if no resource is named)")

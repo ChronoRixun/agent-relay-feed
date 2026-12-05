@@ -302,6 +302,16 @@ function spend(s, what = 'API') {
   const over = s.budget && s.month >= s.budget * 0.8;
   return ` <span class="pill ${over ? 'unknown' : 'owner'}" title="${what === 'API' ? 'Claude API' : 'Nous Portal'} spend recorded this month"><span class="dot"></span>${what} $${s.month.toFixed(2)}${s.budget ? ' / $' + s.budget : ''}</span>`;
 }
+function quietPills(list, now) {
+  return (list || []).map(q => {
+    const on = Object.entries(q.waiting_on || {}).map(([k, hs]) => `${k}: ${hs.join(', ')}`).join('\n');
+    const text = q.granted ? `quiet: ${q.holder}, ${Math.max(1, Math.round((q.until - now) / 60))} min left`
+                           : `quiet queued: ${q.holder}`;
+    const tip = `Quiet window (${q.kinds.join(', ')}) ` + (q.granted ? 'held: nobody else gets these slots until it ends'
+      : `queued since ${dur(now - (q.since || now))}; new leases wait behind it` + (on ? '\nwaiting on:\n' + on : ''));
+    return `<span class="pill ${q.granted ? 'agent' : 'owner'}" title="${esc(tip)}"><span class="dot"></span>${esc(text)}</span>`;
+  }).join(' ');
+}
 function slots(list, now) {
   return list.map(r => {
     const who = r.held.map(h => `slot ${h.slot}: ${h.holder} (${dur(now - (h.since || now))})`).join('\n') || 'free';
@@ -318,7 +328,7 @@ function render(d) {
   announce(d.jobs, 'Agent Relay Feed');
   const running = d.jobs.filter(j => j.state === 'running' || j.state === 'starting');
   const done = d.jobs.filter(j => !(j.state === 'running' || j.state === 'starting'));
-  document.getElementById('pc').innerHTML = pc(d.processes || [], d.process_panel) + ' ' + slots(d.slots || [], d.now) + spend(d.api_spend) + spend(d.nous_spend, 'Nous');
+  document.getElementById('pc').innerHTML = pc(d.processes || [], d.process_panel) + ' ' + quietPills(d.quiet, d.now) + ' ' + slots(d.slots || [], d.now) + spend(d.api_spend) + spend(d.nous_spend, 'Nous');
   document.getElementById('boardwrap').hidden = !running.length;
   document.getElementById('board').innerHTML = running.map(j => boardRow(j, d.now)).join('');
   document.getElementById('running').innerHTML = running.length ? running.map(j => card(j, d.now)).join('')

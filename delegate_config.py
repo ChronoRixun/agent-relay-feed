@@ -27,6 +27,9 @@ DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 # After a job, flag commands that usually need the owner's say-so (see results.guard).
                 # Extra rules: [{"pattern": "<regex>", "text": "<what it means>"}].
                 guard_enabled=True, guard_patterns=[],
+                # Compiler programs: `board` and `slots` warn when one runs while nobody holds the
+                # `build` resource (only when a resource of that name is configured).
+                compiler_processes=["cc1plus", "cl", "ninja", "make", "msbuild"],
                 # Claude API write-mode jobs: extra Claude Code permission rules the owner allows (for example
                 # "Bash(git:*)"), and how many refused tool calls stop a job early (0 = never).
                 claude_api_allowed_tools=[], claude_api_max_denials=3,
@@ -110,6 +113,8 @@ def _valid(key, value):
         return type(value) is bool
     if key == "guard_enabled":
         return type(value) is bool
+    if key == "compiler_processes":
+        return _strings(value)
     if key == "guard_patterns":
         return isinstance(value, list) and all(isinstance(g, dict) and isinstance(g.get("pattern"), str) and g["pattern"]
                                                and isinstance(g.get("text"), str) and g["text"] for g in value)
@@ -128,7 +133,7 @@ def _valid(key, value):
     if key == "resources":
         return isinstance(value, dict) and all(
             isinstance(name, str) and re.fullmatch(r"[\w.-]+", name) and not name.startswith("_")
-            and isinstance(spec, dict)
+            and name != "quiet" and isinstance(spec, dict) and type(spec.get("quiet", False)) is bool
             and type(spec.get("slots", 1)) is int and 1 <= spec.get("slots", 1) <= 64
             and (spec.get("baseline") is None or baseline.valid(spec["baseline"]))
             and (spec.get("values") is None or (_strings(spec["values"]) and len(spec["values"]) == spec.get("slots", 1)))
@@ -175,8 +180,10 @@ CONFIG = load_config()
 
 
 _WORKER = re.compile(r"""delegate\.py\\?["']?\s+(phase|ask|check|lease|release)\b(.*)$""", re.S)
-_WORKER_OPT = re.compile(r"""--(?:job|wait|as|count)[=\s]+\\?["']?[\w.-]+\\?["']?""")
+_WORKER_OPT = re.compile(r"""--(?:job|wait|as|count|max-minutes|kinds)[=\s]+\\?["']?[\w.,-]+\\?["']?""")
 _WORKER_COUNT = re.compile(r"""--count[=\s]+\\?["']?(\d{1,2})\b""")
+_WORKER_MINUTES = re.compile(r"""--max-minutes[=\s]+\\?["']?(\d{1,3})\b""")
+_WORKER_KINDS = re.compile(r"""--kinds[=\s]+\\?["']?([\w.,-]+)""")
 QUESTION_CHARS = 4000
 
 
@@ -212,6 +219,16 @@ def lease_count(text):
     m = _WORKER.search(str(text or ""))
     n = _WORKER_COUNT.search(m.group(2)) if m else None
     return max(1, int(n.group(1))) if n else 1
+
+
+def lease_options(text):
+    """What a worker's `delegate.py lease quiet --max-minutes M [--kinds a,b]` command line asks
+    for: dict(minutes, kinds); minutes is None and kinds empty when unsaid."""
+    m = _WORKER.search(str(text or ""))
+    rest = m.group(2) if m else ""
+    minutes, kinds = _WORKER_MINUTES.search(rest), _WORKER_KINDS.search(rest)
+    return dict(minutes=int(minutes.group(1)) if minutes else None,
+                kinds=[k for k in kinds.group(1).split(",") if k] if kinds else [])
 
 
 def phase_from_command(text):

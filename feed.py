@@ -615,7 +615,8 @@ def snapshot(hours, demo=False):
             row['closed'] = D.owner_programs(names) if names else []
     except Exception:       # an unreadable lease file must not blank the page
         slots = []
-    return dict(now=now, jobs=jobs, processes=watched_processes(cwds), slots=slots, stall=STALL_S,
+    quiet = D.quiet_rows(now) if CONFIG['resources'] else []
+    return dict(now=now, jobs=jobs, processes=watched_processes(cwds), slots=slots, quiet=quiet, stall=STALL_S,
                 can_answer=bool(CONFIG['feed_pin']), api_spend=D.api_spend(now),
                 nous_spend=dict(month=D.nous.month_spend(D.DELEGATE_ROOT, now), budget=CONFIG['nous_monthly_usd'] or None),
                 process_panel=bool(CONFIG['watched_processes']), checkpoint_minutes=CONFIG['checkpoint_minutes'])

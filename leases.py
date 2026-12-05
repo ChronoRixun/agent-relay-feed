@@ -17,6 +17,12 @@ baseline.py) is state all holders share: saved when the first holder arrives, pu
 last one leaves. A slot belongs to a holder: a job id (freed when that job ends) or a free-form
 name (freed when its time-to-live runs out). A holder may ask for several slots at once.
 
+A quiet window (`quiet_acquire`) reserves every slot of several resources at once, for a fixed
+time: for example a timing run that needs nothing else compiling or running. Resources with
+`"quiet": true` are the ones it takes unless it names others. While it is queued, other holders
+get no new slots of those resources, so a stream of short leases cannot starve it; slots already
+held run out normally.
+
 The state is one JSON file under a lock, so any process on the machine can take part.
 """
 import contextlib
@@ -32,6 +38,9 @@ DEFAULT_TTL_S = 3 * 3600        # for holders that are not jobs: renew by leasin
 WAITING = "_waiting"            # state key: who asked for a slot and was refused
 WAITING_FRESH_S = 15 * 60       # a refused holder counts as waiting this long after it last asked
 WAITING_WRITE_S = 20            # how often a repeated refusal is written down again
+QUIET = "quiet"                 # what a quiet-window request is called in `lease` and `release`
+QUIET_KEY = "_quiet"            # state key: quiet-window requests, oldest first
+QUIET_MAX_MINUTES = 480
 
 
 @contextlib.contextmanager
@@ -86,6 +95,8 @@ def _live(entries, is_job_alive, now):
     for e in entries if isinstance(entries, list) else []:
         if not isinstance(e, dict):
             continue
+        if e.get("until") and now >= e["until"]:          # a quiet window's slots end with it
+            continue
         if e.get("job"):
             if is_job_alive(e.get("holder")):
                 kept.append(e)
@@ -117,6 +128,48 @@ def _stop_waiting(state, resource, holder):
     found = (state.get(WAITING) or {}).get(resource)
     if isinstance(found, dict):
         found.pop(holder, None)
+
+
+def _quiet_live(state, is_job_alive, now):
+    """Quiet-window requests still in force, oldest first: a granted one until its time is up, a
+    queued one while its holder is alive and keeps asking (WAITING_FRESH_S)."""
+    kept = []
+    for q in state.get(QUIET_KEY) if isinstance(state.get(QUIET_KEY), list) else []:
+        if not isinstance(q, dict) or not q.get("holder") or not isinstance(q.get("kinds"), list):
+            continue
+        if q.get("job") and not is_job_alive(q["holder"]):
+            continue
+        if (now >= q.get("until", 0)) if q.get("granted") else (now - q.get("seen", 0) >= WAITING_FRESH_S):
+            continue
+        kept.append(q)
+    return kept
+
+
+def _quiet_block(state, resource, holder, is_job_alive, now):
+    """Why a quiet window keeps this holder from a new slot on the resource, or None. A holder
+    that already has a slot of a queued window's resources may still take more: it would
+    otherwise wait for the window while the window waits for it."""
+    for q in _quiet_live(state, is_job_alive, now):
+        if q["holder"] == holder or resource not in q["kinds"]:
+            continue
+        if q.get("granted"):
+            left = max(1, round((q["until"] - now) / 60))
+            return f"a quiet window is held by {q['holder']} for {left} more minute{'s' if left != 1 else ''}"
+        if any(e.get("holder") == holder for k in q["kinds"] for e in _live(state.get(k), is_job_alive, now)):
+            continue
+        return (f"a quiet window for {q['holder']} is queued, and new slots of "
+                f"{', '.join(q['kinds'])} wait behind it")
+    return None
+
+
+def _quiet_waiting_on(state, kinds, holder, is_job_alive, now):
+    """{resource: [holders]} of other holders that a quiet window for `holder` waits for."""
+    found = {}
+    for k in kinds:
+        others = sorted({str(e.get("holder")) for e in _live(state.get(k), is_job_alive, now) if e.get("holder") != holder})
+        if others:
+            found[k] = others
+    return found
 
 
 def holding(root, resource, holder, is_job_alive=lambda job: True, now=None):
@@ -165,13 +218,13 @@ def acquire(root, resources, resource, holder, *, job=True, is_job_alive=lambda 
             _stop_waiting(state, resource, holder)
             _save(root, state)
             return _granted(mine)
-        reason = None
+        reason = _quiet_block(state, resource, holder, is_job_alive, now)
         # only now, with the file known to be writable and too few slots held, look at what
         # the owner is running (it can be slow)
-        busy = blocked() if callable(blocked) else blocked
+        busy = None if reason else blocked() if callable(blocked) else blocked
         if busy:
             reason = "the owner of this machine is using it: " + ", ".join(busy)
-        else:
+        elif not reason:
             free = [n for n in range(1, total + 1) if n not in {e.get("slot") for e in entries}]
             need = count - len(mine)
             if len(free) < need:
@@ -210,13 +263,131 @@ def acquire(root, resources, resource, holder, *, job=True, is_job_alive=lambda 
         return _granted(mine)
 
 
+def quiet_acquire(root, resources, holder, kinds, minutes, *, job=True, is_job_alive=lambda job: True,
+                  blocked=None, now=None, registry=None):
+    """Reserve every slot of every resource in `kinds` for `minutes`, all at once or nothing.
+    Until it can be granted the request is queued (other holders get no new slots of those
+    resources, see _quiet_block), and the holder asks again to keep its place. Asking again once
+    granted returns the same window; the time limit is not extended. Returns dict(ok, reason,
+    until, waiting_on={resource: [holders]}, ahead=[earlier quiet holders])."""
+    now = time.time() if now is None else now
+    kinds = sorted(set(kinds))
+    unknown = [k for k in kinds if k not in resources]
+    if not kinds or unknown:
+        known = ", ".join(sorted(resources)) or "none are configured"
+        return dict(ok=False, unknown=True, until=None, waiting_on={}, ahead=[],
+                    reason=(f"there is no resource named {', '.join(unknown)} (known: {known})" if unknown else
+                            "no resources to reserve: name them with --kinds, or mark them \"quiet\": true in the config"))
+    if not (isinstance(minutes, (int, float)) and 1 <= minutes <= QUIET_MAX_MINUTES):
+        return dict(ok=False, unknown=True, until=None, waiting_on={}, ahead=[],
+                    reason=f"a quiet window needs --max-minutes between 1 and {QUIET_MAX_MINUTES}")
+    with locked(root):
+        state = load(root)
+        quiet = _quiet_live(state, is_job_alive, now)
+        mine = next((q for q in quiet if q["holder"] == holder), None)
+        if mine and mine.get("granted"):
+            if state.get(QUIET_KEY) != quiet:
+                state[QUIET_KEY] = quiet
+                _save(root, state)
+            return dict(ok=True, reason=None, until=mine["until"], kinds=mine["kinds"], waiting_on={}, ahead=[])
+        write = state.get(QUIET_KEY) != quiet or mine is None or now - mine.get("seen", 0) >= WAITING_WRITE_S
+        if mine is None:
+            mine = dict(holder=holder, job=bool(job), since=now)
+            quiet.append(mine)
+        write = write or mine.get("kinds") != kinds or mine.get("minutes") != minutes
+        mine.update(kinds=kinds, minutes=minutes, seen=now if write else mine.get("seen", now))
+        state[QUIET_KEY] = quiet
+        ahead = [q["holder"] for q in quiet[:quiet.index(mine)] if set(q["kinds"]) & set(kinds)]
+        waiting_on = _quiet_waiting_on(state, kinds, holder, is_job_alive, now)
+        reason = None
+        held = [q for q in quiet[:quiet.index(mine)] if q.get("granted") and set(q["kinds"]) & set(kinds)]
+        if held:
+            left = max(1, round((held[0]["until"] - now) / 60))
+            reason = f"queued; a quiet window is held by {held[0]['holder']} for {left} more minute{'s' if left != 1 else ''}"
+        elif ahead:
+            reason = f"queued behind an earlier quiet window ({', '.join(ahead)})"
+        elif waiting_on:
+            reason = "queued; waiting for " + "; ".join(f"{k}: {', '.join(h)}" for k, h in waiting_on.items())
+        else:
+            busy = blocked() if callable(blocked) else blocked
+            if busy:
+                reason = "the owner of this machine is using it: " + ", ".join(busy)
+            for k in kinds if not reason else []:
+                if resources[k].get("baseline") and not baseline.is_open(root, k):
+                    if _live(state.get(k), is_job_alive, now):
+                        reason = (f"the shared state of {k} is saved only once its holders from before that was set "
+                                  "up have finished")
+                    else:
+                        error = baseline.save(root, k, resources[k]["baseline"], now, registry)
+                        if error:
+                            reason = f"the shared state of {k} could not be saved first ({error})"
+        if reason:
+            if write:
+                _save(root, state)
+            return dict(ok=False, reason=reason, until=None, waiting_on=waiting_on, ahead=ahead)
+        until = now + minutes * 60
+        for k in kinds:
+            spec = resources[k]
+            values = spec.get("values") or []
+            entries = _live(state.get(k), is_job_alive, now)      # only this holder's are left
+            taken = {e.get("slot") for e in entries}
+            for slot in range(1, int(spec.get("slots", 1)) + 1):
+                if slot not in taken:
+                    entries.append(dict(slot=slot, holder=holder, job=bool(job), t=now,
+                                        value=values[slot - 1] if slot <= len(values) else None))
+            for e in entries:
+                # older bridge code knows only the time-to-live, so it ends a named holder's window too
+                e.update(until=until, quiet=True)
+                if not job:
+                    e["ttl"] = until - e.get("t", now)
+            state[k] = entries
+            _stop_waiting(state, k, holder)
+        mine.update(granted=now, until=until, seen=now)
+        _save(root, state)
+        return dict(ok=True, reason=None, until=until, kinds=kinds, waiting_on={}, ahead=[])
+
+
+def quiet_held(root, holder, is_job_alive=lambda job: True, now=None):
+    """This holder's granted quiet window, or None."""
+    now = time.time() if now is None else now
+    return next((q for q in _quiet_live(load(root), is_job_alive, now) if q["holder"] == holder and q.get("granted")), None)
+
+
+def quiet_snapshot(root, is_job_alive=lambda job: True, now=None):
+    """For display: quiet windows held or queued, oldest first, each with dict(holder, kinds,
+    minutes, since, granted, until, waiting_on)."""
+    now = time.time() if now is None else now
+    state = load(root)
+    return [dict(holder=q["holder"], kinds=q["kinds"], minutes=q.get("minutes"), since=q.get("since"),
+                 granted=q.get("granted"), until=q.get("until"),
+                 waiting_on={} if q.get("granted") else _quiet_waiting_on(state, q["kinds"], q["holder"], is_job_alive, now))
+            for q in _quiet_live(state, is_job_alive, now)]
+
+
 def release(root, holder, resource=None):
-    """Give back this holder's slots on one resource, or on all of them. Returns what was freed.
-    Call settle() afterwards so shared state is put back once the last holder has left."""
+    """Give back this holder's slots on one resource, or on all of them (its quiet window too);
+    resource QUIET gives back its quiet window and the slots that came with it. Returns what was
+    freed. Call settle() afterwards so shared state is put back once the last holder has left."""
     freed = []
     with locked(root):
         state = load(root)
-        for name in ([resource] if resource else [n for n in state if n != WAITING]):
+        if resource in (None, QUIET):
+            requests = state.get(QUIET_KEY) if isinstance(state.get(QUIET_KEY), list) else []
+            keep = [q for q in requests if not (isinstance(q, dict) and q.get("holder") == holder)]
+            if len(keep) != len(requests):
+                state[QUIET_KEY] = keep
+                freed.append(QUIET)
+        if resource == QUIET:
+            for name in [n for n in state if n not in (WAITING, QUIET_KEY)]:
+                entries = state.get(name) if isinstance(state.get(name), list) else []
+                keep = [e for e in entries if not (isinstance(e, dict) and e.get("holder") == holder and e.get("quiet"))]
+                if len(keep) != len(entries):
+                    state[name] = keep
+                    freed.append(name)
+            if freed:
+                _save(root, state)
+            return freed
+        for name in ([resource] if resource else [n for n in state if n not in (WAITING, QUIET_KEY)]):
             entries = state.get(name) if isinstance(state.get(name), list) else []
             keep = [e for e in entries if not (isinstance(e, dict) and e.get("holder") == holder)]
             if len(keep) != len(entries):

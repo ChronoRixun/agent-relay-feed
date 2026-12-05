@@ -67,7 +67,8 @@ See [FEED](FEED.md#alerts).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `resources` | `{}` | Shared resources and their slots (`slots`, `values`, `yield_to`, `rule`, `baseline`); see [SLOTS](SLOTS.md). |
+| `resources` | `{}` | Shared resources and their slots (`slots`, `values`, `yield_to`, `rule`, `baseline`, `quiet`); see [SLOTS](SLOTS.md). A resource may not be called `quiet`. |
+| `compiler_processes` | `["cc1plus", "cl", "ninja", "make", "msbuild"]` | Programs that `slots` and `board` report when they run while nobody holds the `build` resource ([SLOTS](SLOTS.md#quiet-windows)). |
 | `checkpoint_minutes` | `10` | Minutes before a job's time limit at which the worker is told to wrap up; `0` = no warning. |
 | `ask_wait_seconds` | `240` | How long one worker `ask` command waits for an answer before telling the worker to run it again. Keep it under the longest time the agent's shell tool lets one command run. |
 | `queue_max_running` | `3` | Queued jobs start only while fewer relay jobs than this are running. |

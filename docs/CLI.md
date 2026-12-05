@@ -18,7 +18,7 @@ Python 3 command.
 - [Spend and the digest](#spend-and-the-digest)
 - [Watching in a terminal](#watching-in-a-terminal)
 
-Slots (`lease`, `release`, `slots`) are in [SLOTS](SLOTS.md); the feed server is in [FEED](FEED.md).
+Slots (`lease`, `release`, `slots`, and quiet windows with `lease quiet`) are in [SLOTS](SLOTS.md); the feed server is in [FEED](FEED.md).
 
 ## Starting and following jobs
 

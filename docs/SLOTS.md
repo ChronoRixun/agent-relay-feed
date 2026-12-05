@@ -22,6 +22,7 @@ same time:
 | `yield_to` | Optional program names of the machine's owner; see [Giving way to the owner](#giving-way-to-the-owner) |
 | `rule` | What a worker needs the slot for, in the words its prompt will show |
 | `baseline` | Optional state all holders share; see [Shared state](#shared-state-baseline) |
+| `quiet` | Optional `true`: a [quiet window](#quiet-windows) takes this resource unless it names others |
 
 ## Leasing
 
@@ -47,6 +48,41 @@ Inside a job, `lease` and `release` always act for that job (its runner sets `DE
 
 Keep a slot only for the work it guards. A resource for compiling and a separate one for long test runs let one job
 compile while another tests; release the compile slot as soon as the compile ends.
+
+## Quiet windows
+
+Some work needs the machine to itself, such as a timing run that nothing else may slow down. A quiet window reserves
+every slot of several resources at once, for a fixed time:
+
+```sh
+python delegate.py lease --as timing quiet --max-minutes 45            # the resources marked "quiet": true
+python delegate.py lease --job <job_id> quiet --max-minutes 45 --kinds build,game
+python delegate.py release --as timing quiet
+```
+
+Mark the resources it takes by default with `"quiet": true` in their config (`"build": {"slots": 2, "quiet": true}`);
+`--kinds` names others. `--max-minutes` is required (1 to 480).
+
+- It takes nothing until every slot of every one of those resources is free, then takes them all in one step, so it
+  never holds some while waiting for the rest.
+- While it waits it is queued: other holders get no new slots of those resources (`NOT YET: a quiet window for timing
+  is queued ...`), so a stream of short leases cannot starve it. Slots already held run out normally. A holder that
+  already has a slot of one of those resources may still take more; otherwise it would wait for the window while the
+  window waits for it.
+- Its place lasts while the holder keeps asking: run the same `lease` command again when it prints `NOT YET`. A
+  request nobody has repeated for 15 minutes lapses, and a job's request ends with the job. Several quiet windows
+  that share a resource are granted in the order they were asked for.
+- It ends by itself after `--max-minutes`, and every slot that came with it goes back then (including slots of those
+  resources the holder had before). A job holder is told a few minutes before. `release quiet` ends it sooner.
+- `slots`, `board` and the pages show it: `QUIET: queued for timing (build, game, 45 min) since 3m ago; waiting on
+  build: job-a, compiling the engine` names the holders to ask, and `QUIET: held by timing (build, game), 31 min left`.
+  Waiting lists of those resources say they are behind the window.
+- Background commands (`bg`) take no slot unless they ask with `--lease`, so a quiet window does not stop them; `bg`
+  prints the window when one is held or queued.
+
+With a `build` resource configured, `slots` and `board` also warn when compiler programs run while nobody holds it
+(`WARN: compilers running while nobody holds build: cc1plus x5`); `compiler_processes` lists the programs
+([CONFIG](CONFIG.md)). It cannot tell which job started them, only that no build slot is held.
 
 ## Giving way to the owner
 

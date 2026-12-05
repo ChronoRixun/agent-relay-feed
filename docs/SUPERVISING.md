@@ -82,7 +82,9 @@ holds its slots and reports once ([CLI](CLI.md#long-commands-bg)).
 
 Builds, test copies, emulators and the like are configured as `resources` ([SLOTS](SLOTS.md)). Briefs name the slots a
 task needs instead of describing locks in prose; the worker leases and releases them itself. A subagent that is not a
-relay job leases with `--as <its work folder name>`.
+relay job leases with `--as <its work folder name>`. Work that needs the machine to itself (a timing run) takes a
+quiet window, `lease quiet --max-minutes M`, instead of clearing the other jobs by hand: it waits until every slot of
+the heavy resources is free, holds new leases back meanwhile, and ends by itself ([SLOTS](SLOTS.md#quiet-windows)).
 
 ## 8. Read the verdict, then the evidence
 

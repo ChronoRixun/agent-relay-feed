@@ -336,7 +336,11 @@ function render(d) {
   const stat = (n, label, cls) => `<div class="stat ${n ? cls : 'zero'}"><b class="num">${n}</b><span>${label}</span></div>`;
   document.getElementById('stats').innerHTML = stat(live.length, 'in flight', '') + stat(asking.length, 'asking', 'ask') +
     stat(quiet.length, 'quiet', 'quiet') + stat(queued.length, 'queued', '') + stat(done.length, 'landed', '') + `<a href="/evidence" title="Open the review page" style="text-decoration:none;color:inherit">${stat(flagged, 'need a look', 'flag')}</a>`;
-  document.getElementById('slots').innerHTML = (d.slots || []).map(r =>
+  document.getElementById('slots').innerHTML = (d.quiet || []).map(q =>
+    `<span class="slot" title="${esc('Quiet window: ' + q.kinds.join(', ') + (q.granted ? '' : '\nwaiting on: ' +
+      Object.entries(q.waiting_on || {}).map(([k, hs]) => k + ': ' + hs.join(', ')).join('; ')))}">QUIET ` +
+    `<b class="mono" style="color:var(--amber)">${esc(q.holder)} ${q.granted ? Math.max(1, Math.round((q.until - d.now) / 60)) + ' min' : 'queued'}</b></span>`).join('') +
+    (d.slots || []).map(r =>
     `<span class="slot" title="${esc([r.held.map(h => `slot ${h.slot}: ${h.holder}`).join('\n') || 'free', ...(r.waiting || []).map(w => `waiting: ${w.holder}`)].join('\n'))}">${esc(r.name)} ` +
     Array.from({length: r.slots}, (_, i) => `<i class="pip ${i < r.held.length ? 'on' : ''}"></i>`).join('') +
     ((r.waiting || []).length ? ` +${r.waiting.length}` : '') + '</span>').join('') +
