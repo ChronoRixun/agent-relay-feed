@@ -244,11 +244,11 @@ class QuietCommandTests(unittest.TestCase):
         # CPU time unreadable: every compiler counts, as before
         with patch.object(D, 'cpu_seconds', lambda pids: {}):
             self.assertEqual(D.unleased_warning(), '  WARN: compilers running while nobody holds build: cc1plus x1, msbuild x2')
-        # a build `watch` entry (relinker) counts whether or not it is busy
-        relinker = dict(RESOURCES, build=dict(RESOURCES['build'], watch=['relinker']))
-        self.processes.append(['13', 'relinker.exe', ''])
-        with patch.dict(D.CONFIG, resources=relinker), patch.object(D, 'busy_only', lambda pids, wait=0: []):
-            self.assertEqual(D.unleased_warning(), '  WARN: programs running while nobody holds build: relinker x1')
+        # a build `watch` entry (a link tool) counts whether or not it is busy
+        link_tool = dict(RESOURCES, build=dict(RESOURCES['build'], watch=['link-tool']))
+        self.processes.append(['13', 'link-tool.exe', ''])
+        with patch.dict(D.CONFIG, resources=link_tool), patch.object(D, 'busy_only', lambda pids, wait=0: []):
+            self.assertEqual(D.unleased_warning(), '  WARN: programs running while nobody holds build: link-tool x1')
 
     def test_prompt_mentions_quiet_only_when_configured(self):
         self.assertIn('lease --job job-7 quiet --max-minutes M', D.resource_rules('job-7'))
