@@ -22,6 +22,11 @@ errors for `agents/*.md` (Claude Code relay definitions, which Antigravity skips
 Tests use only the standard library and temporary directories inside the checkout. They start from a throwaway folder,
 so they never read or change your real jobs, slots or saved shared state, and they make no provider calls.
 
+Updating a checkout that running jobs use: each runner imports everything it needs when it starts and keeps that
+version until its job ends, so runners started before an update are not affected by it. A command that starts in the
+moment files are being replaced can still read a mix of old and new files; update while the board shows no worker in
+the middle of `lease`, `release` or a stage change, and prefer a quiet moment.
+
 Plugin `agents/` definitions are generated from `install_agents.py`'s `SPECS` and template by `build_plugin.py`: edit
 the source and regenerate together rather than hand-editing checksummed output. Adding a profile is described in
 [BACKENDS](BACKENDS.md#adding-a-profile). Contributor rules for agents working on this repository are in

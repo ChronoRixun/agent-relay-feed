@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ from tests.helpers import temporary_directory
 from tests.test_phase import make_job
 
 FAKE_AGY = r'''
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 Path('argv.json').write_text(json.dumps(sys.argv[1:]))
 line = sys.stdin.readline()
@@ -40,6 +41,10 @@ if case == 'denied':
     sys.stderr.write('jetski: no output produced - a tool required the "command" permission\n')
     emit('result', status='SUCCESS', response='', num_turns=1, usage={'input_tokens': 5, 'output_tokens': 0},
          denied_actions=[{'action': 'command', 'display_name': 'Bash'}])
+    sys.exit(0)
+if case == 'slow':
+    time.sleep(3)
+    Path('should-not-exist').write_text('the worker outlived its runner')
     sys.exit(0)
 if case == 'error':
     emit('result', status='ERROR', error={'type': 'quota', 'message': 'weekly limit reached'}, response='')
@@ -295,6 +300,15 @@ class AgyRunTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             D.report(jd)
         self.assertIn('Antigravity refused: command (Bash)', out.getvalue())
+
+    def test_a_runner_that_crashes_stops_its_worker(self):
+        with patch.object(D, 'POLL_S', 0.2),                 patch.object(D.ActivityTail, 'pump', side_effect=RuntimeError('synthetic runner fault')):
+            _, _, st = self.run_job('slow')
+        self.assertEqual(st['state'], 'failed', st)
+        self.assertIn('runner error', st['errors'][0])
+        self.assertIn('the worker was stopped with its runner', st['errors'])
+        time.sleep(3.5)
+        self.assertFalse((self.root / 'should-not-exist').exists())
 
     def test_a_provider_error_fails_the_job(self):
         _, _, st = self.run_job('error')

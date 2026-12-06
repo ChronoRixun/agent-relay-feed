@@ -1186,6 +1186,9 @@ def run_shell(jd, meta, status):
 
 
 def cmd_runner(args):
+    # Import now what the runner would otherwise import later (to read the process list): a runner
+    # lives for hours, and a module first read after an update would not match the ones in memory.
+    import feed  # noqa: F401
     jd = Path(args.jobdir).resolve()
     meta = load_json(jd / "meta.json")
     status = {"state": "running", "started": time.time(), "runner_pid": os.getpid()}
@@ -1213,6 +1216,7 @@ def cmd_runner(args):
             state, extra = "failed", [f"runner error: {e!r}"]
         finalize(jd, meta, status, state, rc, extra)
         return
+    proc = stdin = None
     try:
         prompt_text = read_text(jd / "prompt.md")
         env = with_job_temp(os.environ.copy(), jd, meta)
@@ -1287,6 +1291,17 @@ def cmd_runner(args):
             stdin.close()
     except Exception as e:  # always leave a final status behind
         state, extra = "failed", [f"runner error: {e!r}"]
+        # nobody would watch the worker any more, and it would keep its session busy: stop it. The
+        # process object proves it is still this runner's own child, not a reused process id.
+        if proc is not None and proc.poll() is None:
+            try:
+                kill_tree(proc.pid)
+                wait_bounded(proc)
+                extra.append("the worker was stopped with its runner")
+            except Exception as stop_error:
+                extra.append(f"the worker could not be stopped ({stop_error!r}); process {proc.pid} may still run")
+        if hasattr(stdin, "close"):
+            stdin.close()
     finalize(jd, meta, status, state, rc, extra)
 
 
@@ -3320,4 +3335,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # Modules that import this one (feed, for example) get this very copy, not a second one read
+    # from disk later: a long-running runner keeps one version of the code for its whole life,
+    # even if the files are updated while it runs.
+    sys.modules.setdefault("delegate", sys.modules[__name__])
     main()
