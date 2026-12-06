@@ -23,6 +23,7 @@ same time:
 | `rule` | What a worker needs the slot for, in the words its prompt will show |
 | `baseline` | Optional state all holders share; see [Shared state](#shared-state-baseline) |
 | `quiet` | Optional `true`: a [quiet window](#quiet-windows) takes this resource unless it names others |
+| `watch` | Optional program names that should only run under this resource's slot; see [Programs running without a slot](#programs-running-without-a-slot) |
 
 ## Leasing
 
@@ -80,9 +81,19 @@ Mark the resources it takes by default with `"quiet": true` in their config (`"b
 - Background commands (`bg`) take no slot unless they ask with `--lease`, so a quiet window does not stop them; `bg`
   prints the window when one is held or queued.
 
-With a `build` resource configured, `slots` and `board` also warn when compiler programs run while nobody holds it
-(`WARN: compilers running while nobody holds build: cc1plus x5`); `compiler_processes` lists the programs
-([CONFIG](CONFIG.md)). It cannot tell which job started them, only that no build slot is held.
+## Programs running without a slot
+
+`slots` and `board` warn when a program that belongs to a resource runs while nobody holds that resource:
+
+```
+  WARN: compilers running while nobody holds build: cc1plus x5
+  WARN: programs running while nobody holds game: probe-tool x1
+```
+
+A resource's `watch` lists its programs (`"game": {"slots": 4, "watch": ["probe-tool", "local-server"]}`; the
+`.exe` suffix and letter case do not matter). A resource named `build` also watches `compiler_processes`
+([CONFIG](CONFIG.md)). This catches work that skipped the lease, or a worker left running after its job; it cannot tell
+which job started a program, only that no slot of that resource is held.
 
 ## Giving way to the owner
 

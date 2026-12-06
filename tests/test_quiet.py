@@ -199,14 +199,26 @@ class QuietCommandTests(unittest.TestCase):
                             max_minutes=5, name=None, wait=0)
         self.assertIn('QUIET: held by timing (build, game), 30 min left: do not start CPU-heavy work', out)
 
-    def test_compiler_warning_only_without_a_build_lease(self):
+    def test_unleased_warning_only_without_a_build_lease(self):
         self.processes += [['1', 'cc1plus.exe', ''], ['2', 'cc1plus.exe', ''], ['3', 'ninja.exe', ''], ['4', 'python.exe', '']]
-        self.assertEqual(D.compiler_warning(), '  WARN: compilers running while nobody holds build: cc1plus x2, ninja x1')
+        self.assertEqual(D.unleased_warning(), '  WARN: compilers running while nobody holds build: cc1plus x2, ninja x1')
         self.assertIn('WARN: compilers running', self.call(D.cmd_slots))
         D.take_slot('build', 'someone', job=False)
-        self.assertIsNone(D.compiler_warning())
+        self.assertIsNone(D.unleased_warning())
         with patch.dict(D.CONFIG, resources={'game': RESOURCES['game']}):
-            self.assertIsNone(D.compiler_warning())          # no build resource: nothing to compare with
+            self.assertIsNone(D.unleased_warning())          # no build resource: nothing to compare with
+
+    def test_watched_programs_without_a_lease_are_flagged(self):
+        watched = dict(RESOURCES, game=dict(RESOURCES['game'], watch=['probe-tool', 'local-server.exe']))
+        self.processes += [['1', 'probe-tool.exe', ''], ['2', 'Local-Server.exe', ''], ['3', 'cc1plus.exe', '']]
+        with patch.dict(D.CONFIG, resources=watched):
+            self.assertEqual(D.unleased_warning().splitlines(), [
+                '  WARN: compilers running while nobody holds build: cc1plus x1',
+                '  WARN: programs running while nobody holds game: local-server x1, probe-tool x1'])
+            D.take_slot('game', 'job-g')
+            self.assertEqual(D.unleased_warning(), '  WARN: compilers running while nobody holds build: cc1plus x1')
+        self.assertTrue(C._valid('resources', watched))
+        self.assertFalse(C._valid('resources', {'game': {'slots': 1, 'watch': 'probe-tool'}}))
 
     def test_prompt_mentions_quiet_only_when_configured(self):
         self.assertIn('lease --job job-7 quiet --max-minutes M', D.resource_rules('job-7'))

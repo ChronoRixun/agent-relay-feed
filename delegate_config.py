@@ -138,6 +138,7 @@ def _valid(key, value):
             and (spec.get("baseline") is None or baseline.valid(spec["baseline"]))
             and (spec.get("values") is None or (_strings(spec["values"]) and len(spec["values"]) == spec.get("slots", 1)))
             and (spec.get("yield_to") is None or _strings(spec["yield_to"]))
+            and (spec.get("watch") is None or _strings(spec["watch"]))
             and isinstance(spec.get("rule", ""), str)
             for name, spec in value.items())
     if key == "path_shortening":

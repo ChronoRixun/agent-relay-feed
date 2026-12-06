@@ -96,7 +96,7 @@ class LeaseCommandTests(unittest.TestCase):
         self.addCleanup(self._td.__exit__, None, None, None)
         for p in (patch.multiple(D, JOBS_ROOT=Path(self.td) / 'jobs', AGENTS_ROOT=Path(self.td) / 'agents',
                                  DELEGATE_ROOT=Path(self.td), runner_alive=lambda st: True, ASK_POLL_S=0.05,
-                                 owner_programs=lambda names: [], compiler_warning=lambda: None),
+                                 owner_programs=lambda names: [], unleased_warning=lambda: None),
                   patch.dict(D.CONFIG, resources=RESOURCES)):
             p.start()
             self.addCleanup(p.stop)

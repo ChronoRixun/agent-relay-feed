@@ -2393,28 +2393,40 @@ def quiet_lines(now=None, doing=lambda holder: ""):
     return lines
 
 
-def compiler_warning():
-    """A board line when compiler programs run while nobody holds `build`, else None."""
-    names = {n.casefold() for n in CONFIG["compiler_processes"]}
-    if "build" not in CONFIG["resources"] or not names:
+def unleased_warning():
+    """Board lines for programs running while nobody holds the resource that watches them, else
+    None: each resource's `watch` names, plus compiler_processes for a resource named `build`. It
+    cannot tell who started them, only that no slot of that resource is held."""
+    watched = {}
+    for name, spec in CONFIG["resources"].items():
+        names = list(spec.get("watch") or []) + (list(CONFIG["compiler_processes"]) if name == "build" else [])
+        if names:
+            watched[name] = {n.casefold().removesuffix(".exe") for n in names}
+    if not watched:
         return None
     try:
-        if leases.snapshot(DELEGATE_ROOT, {"build": CONFIG["resources"]["build"]}, job_running)[0]["held"]:
-            return None
-    except (OSError, ValueError, IndexError):
+        held = {r["name"] for r in leases.snapshot(DELEGATE_ROOT, {k: CONFIG["resources"][k] for k in watched},
+                                                    job_running) if r["held"]}
+    except (OSError, ValueError):
+        return None
+    watched = {k: v for k, v in watched.items() if k not in held}
+    if not watched:
         return None
     import feed
     if time.time() - _owner_programs["at"] > 10:
         _owner_programs.update(at=time.time(), list=feed.read_processes())
-    seen = {}
+    running = {}
     for _pid, name, _path in _owner_programs["list"]:
         base = name.casefold().removesuffix(".exe")
-        if base in names:
-            seen[base] = seen.get(base, 0) + 1
-    if not seen:
-        return None
-    return ("  WARN: compilers running while nobody holds build: "
-            + ", ".join(f"{n} x{c}" for n, c in sorted(seen.items())))
+        running[base] = running.get(base, 0) + 1
+    lines = []
+    for resource, names in watched.items():
+        seen = sorted((n, running[n]) for n in names if n in running)
+        if seen:
+            what = "compilers" if resource == "build" and not CONFIG["resources"][resource].get("watch") else "programs"
+            lines.append(f"  WARN: {what} running while nobody holds {resource}: "
+                         + ", ".join(f"{n} x{c}" for n, c in seen))
+    return "\n".join(lines) or None
 
 
 def slot_lines(now=None):
@@ -2466,7 +2478,7 @@ def cmd_slots(_args):
     out("SLOTS:")
     for line in slot_lines():
         out(line)
-    warning = compiler_warning()
+    warning = unleased_warning()
     if warning:
         out(warning)
     for name, spec in CONFIG["resources"].items():
@@ -2641,7 +2653,7 @@ def cmd_board(args):
         out("SLOTS:")
         for line in slot_lines(now):
             out(line)
-        warning = compiler_warning()
+        warning = unleased_warning()
         if warning:
             out(warning)
     if finished:
