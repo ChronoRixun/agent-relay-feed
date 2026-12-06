@@ -147,6 +147,8 @@ class QuietCommandTests(unittest.TestCase):
                                  DELEGATE_ROOT=Path(self.td), runner_alive=lambda st: True, ASK_POLL_S=0.05,
                                  owner_programs=lambda names: []),
                   patch.dict(D._owner_programs, at=time.time() + 3600, list=self.processes),
+                  # CPU samples of the synthetic process ids: none unless a test supplies them (all count)
+                  patch.object(D, 'cpu_seconds', lambda pids: {}), patch.object(D, 'CPU_SAMPLE_S', 0),
                   patch.dict(D.CONFIG, resources=RESOURCES)):
             p.start()
             self.addCleanup(p.stop)
@@ -219,6 +221,34 @@ class QuietCommandTests(unittest.TestCase):
             self.assertEqual(D.unleased_warning(), '  WARN: compilers running while nobody holds build: cc1plus x1')
         self.assertTrue(C._valid('resources', watched))
         self.assertFalse(C._valid('resources', {'game': {'slots': 1, 'watch': 'probe-tool'}}))
+
+    def test_a_folder_in_a_watch_entry_narrows_a_generic_name(self):
+        watched = dict(RESOURCES, game=dict(RESOURCES['game'], watch=['runtime/app.exe', 'runtime\\App-Online']))
+        self.processes += [['1', 'app.exe', 'C:\\Games\\Show\\Runtime\\app.exe'],
+                           ['2', 'app.exe', 'C:\\Tools\\other\\app.exe'],
+                           ['3', 'app-online.exe', 'D:/install/runtime/bin/app-online.exe'],
+                           ['4', 'app.exe', 'C:\\myruntime\\app.exe'],
+                           ['5', 'app.exe', None]]
+        with patch.dict(D.CONFIG, resources=watched):
+            self.assertEqual(D.unleased_warning(),
+                             '  WARN: programs running while nobody holds game: app x1, app-online x1')
+
+    def test_idle_compilers_do_not_count(self):
+        self.processes += [['10', 'msbuild.exe', ''], ['11', 'MSBuild.exe', ''], ['12', 'cc1plus.exe', '']]
+        samples = iter([{'10': 5.0, '11': 7.0, '12': 1.0}, {'10': 5.0, '11': 7.0, '12': 1.4}])
+        with patch.object(D, 'cpu_seconds', lambda pids: next(samples)):
+            self.assertEqual(D.busy_only(['10', '11', '12']), ['12'])
+        samples = iter([{'10': 5.0, '11': 7.0, '12': 1.0}, {'10': 5.0, '11': 7.0, '12': 1.0}])
+        with patch.object(D, 'cpu_seconds', lambda pids: next(samples)):
+            self.assertIsNone(D.unleased_warning())                 # every compiler is idle
+        # CPU time unreadable: every compiler counts, as before
+        with patch.object(D, 'cpu_seconds', lambda pids: {}):
+            self.assertEqual(D.unleased_warning(), '  WARN: compilers running while nobody holds build: cc1plus x1, msbuild x2')
+        # a build `watch` entry (relinker) counts whether or not it is busy
+        relinker = dict(RESOURCES, build=dict(RESOURCES['build'], watch=['relinker']))
+        self.processes.append(['13', 'relinker.exe', ''])
+        with patch.dict(D.CONFIG, resources=relinker), patch.object(D, 'busy_only', lambda pids, wait=0: []):
+            self.assertEqual(D.unleased_warning(), '  WARN: programs running while nobody holds build: relinker x1')
 
     def test_prompt_mentions_quiet_only_when_configured(self):
         self.assertIn('lease --job job-7 quiet --max-minutes M', D.resource_rules('job-7'))

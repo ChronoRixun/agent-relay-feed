@@ -91,9 +91,15 @@ Mark the resources it takes by default with `"quiet": true` in their config (`"b
 ```
 
 A resource's `watch` lists its programs (`"game": {"slots": 4, "watch": ["probe-tool", "local-server"]}`; the
-`.exe` suffix and letter case do not matter). A resource named `build` also watches `compiler_processes`
-([CONFIG](CONFIG.md)). This catches work that skipped the lease, or a worker left running after its job; it cannot tell
-which job started a program, only that no slot of that resource is held.
+`.exe` suffix and letter case do not matter). A generic name can be narrowed by a folder: `"runtime/app.exe"` matches
+only an `app.exe` whose path has a `runtime` folder in it. A resource named `build` also watches `compiler_processes`
+([CONFIG](CONFIG.md)), but a compiler counts only while it is working: the board samples its CPU time for about a
+second and a half, so idle helper processes that a build tool keeps around for the next build (MSBuild's reusable
+nodes, for example) do not trip it. Programs in `watch` count whether or not they are busy.
+
+This catches work that skipped the lease, or a worker left running after its job; it cannot tell which job started a
+program, only that no slot of that resource is held. A program that only shows up as its interpreter (a Python script
+appears as `python.exe`) cannot be told apart by name.
 
 ## Giving way to the owner
 

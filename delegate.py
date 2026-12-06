@@ -49,8 +49,8 @@ import nous
 import leases
 import notify
 import results
-from delegate_config import (CONFIG, TRANSIENT, ignored_activity_path, lease_count, lease_options, repetition,
-                             shorten_paths, worker_command)
+from delegate_config import (CONFIG, TRANSIENT, ignored_activity_path, lease_count, lease_options, normalize_path,
+                             repetition, shorten_paths, worker_command)
 
 PROFILES = {
     "claude-api-opus": dict(backend="claude-api", model="claude-opus-5-5", effort="high",
@@ -877,6 +877,8 @@ CHECKPOINT_TEXT = ("TIME LIMIT: this job will be stopped in about {minutes} minu
 YIELD_TEXT = ("YIELD NOW: the owner of this machine has started {programs}. Stop using {resource} at once: close "
               "what you launched with it, then release it. Do other work, and lease it again later.")
 QUIET_WARN_S = 5 * 60
+CPU_SAMPLE_S = 1.5             # how long the board watches a compiler to see whether it is working
+CPU_BUSY_S = 0.05              # CPU seconds over that time that count as working (idle timers stay below)
 QUIET_END_TEXT = ("QUIET WINDOW ENDING: your quiet window ends by itself in about {minutes} minutes, and every slot "
                   "that came with it goes back then. Finish or stop what needs it now; release it early with "
                   "`release quiet` if you are done.")
@@ -2393,15 +2395,68 @@ def quiet_lines(now=None, doing=lambda holder: ""):
     return lines
 
 
+def watch_entry(entry):
+    """(program name, folder or None) for a `watch` entry: `probe-tool`, or `runtime/app.exe` for an
+    app.exe whose path has a `runtime` folder in it (any letter case, with or without .exe)."""
+    norm = normalize_path(entry).casefold()
+    folder, _, name = norm.rpartition("/")
+    return name.removesuffix(".exe"), (folder or None)
+
+
+def watch_matches(entry, name, path):
+    want, folder = entry
+    if name.casefold().removesuffix(".exe") != want:
+        return False
+    return folder is None or f"/{folder}/" in "/" + normalize_path(path or "").casefold().rpartition("/")[0] + "/"
+
+
+def cpu_seconds(pids):
+    """{pid: CPU seconds used so far} for these processes; {} when it cannot be read."""
+    pids = [str(int(p)) for p in pids]
+    try:
+        if os.name == "nt":
+            out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                  f"Get-Process -Id {','.join(pids)} -ErrorAction SilentlyContinue | "
+                                  'ForEach-Object { "$($_.Id)|$($_.TotalProcessorTime.TotalSeconds)" }'],
+                                 capture_output=True, text=True, timeout=15,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            pairs = [line.split("|") for line in out.splitlines() if "|" in line]
+            return {p: float(s) for p, s in pairs}
+        out = subprocess.run(["ps", "-o", "pid=,time=", "-p", ",".join(pids)], capture_output=True, text=True,
+                             timeout=15).stdout
+        found = {}
+        for line in out.split("\n"):
+            fields = line.split()
+            if len(fields) == 2:
+                days, _, clock = fields[1].rpartition("-")
+                parts = [float(x) for x in clock.split(":")]
+                found[fields[0]] = (int(days or 0) * 86400 + sum(v * 60 ** i for i, v in enumerate(reversed(parts))))
+        return found
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+def busy_only(pids, wait=None):
+    """The processes among these that used CPU over a short wait: idle ones (a build tool's reusable
+    worker processes waiting for the next build) do not count. All of them if CPU time cannot be read."""
+    before = cpu_seconds(pids)
+    if not before:
+        return list(pids)
+    time.sleep(CPU_SAMPLE_S if wait is None else wait)
+    after = cpu_seconds(pids)
+    return [p for p in pids if str(p) in after and after[str(p)] - before.get(str(p), -1) > CPU_BUSY_S]
+
+
 def unleased_warning():
     """Board lines for programs running while nobody holds the resource that watches them, else
-    None: each resource's `watch` names, plus compiler_processes for a resource named `build`. It
-    cannot tell who started them, only that no slot of that resource is held."""
-    watched = {}
+    None: each resource's `watch` entries, plus compiler_processes for a resource named `build`
+    (those count only while they use CPU). It cannot tell who started them, only that no slot of
+    that resource is held."""
+    watched, compilers = {}, [watch_entry(n) for n in CONFIG["compiler_processes"]]
     for name, spec in CONFIG["resources"].items():
-        names = list(spec.get("watch") or []) + (list(CONFIG["compiler_processes"]) if name == "build" else [])
-        if names:
-            watched[name] = {n.casefold().removesuffix(".exe") for n in names}
+        entries = [watch_entry(n) for n in spec.get("watch") or []]
+        if entries or (name == "build" and compilers):
+            watched[name] = entries
     if not watched:
         return None
     try:
@@ -2415,17 +2470,23 @@ def unleased_warning():
     import feed
     if time.time() - _owner_programs["at"] > 10:
         _owner_programs.update(at=time.time(), list=feed.read_processes())
-    running = {}
-    for _pid, name, _path in _owner_programs["list"]:
-        base = name.casefold().removesuffix(".exe")
-        running[base] = running.get(base, 0) + 1
+    procs = _owner_programs["list"]
     lines = []
-    for resource, names in watched.items():
-        seen = sorted((n, running[n]) for n in names if n in running)
-        if seen:
+    for resource, entries in watched.items():
+        found = [(pid, name) for pid, name, path in procs if any(watch_matches(e, name, path) for e in entries)]
+        if resource == "build":
+            idle_check = [(pid, name) for pid, name, path in procs if any(watch_matches(e, name, path) for e in compilers)
+                          and (pid, name) not in found]
+            busy = set(busy_only([pid for pid, _ in idle_check])) if idle_check else set()
+            found += [(pid, name) for pid, name in idle_check if pid in busy]
+        counts = {}
+        for _pid, name in found:
+            base = name.casefold().removesuffix(".exe")
+            counts[base] = counts.get(base, 0) + 1
+        if counts:
             what = "compilers" if resource == "build" and not CONFIG["resources"][resource].get("watch") else "programs"
             lines.append(f"  WARN: {what} running while nobody holds {resource}: "
-                         + ", ".join(f"{n} x{c}" for n, c in seen))
+                         + ", ".join(f"{n} x{c}" for n, c in sorted(counts.items())))
     return "\n".join(lines) or None
 
 
