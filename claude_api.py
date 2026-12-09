@@ -166,8 +166,10 @@ def cost_value(value):
     return float(value) if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
 
 
-def run(meta, jd, config, root, status, save_status, kill_tree, cancel_requested):
-    """Read pipes in memory, guard init/cost, then persist only redacted output."""
+def run(meta, jd, config, root, status, save_status, kill_tree, cancel_requested, on_tool=None):
+    """Read pipes in memory, guard init/cost, then persist only redacted output. `on_tool(block)`,
+    if given, sees every tool call the model makes, in full, as it is made (the bridge reads the
+    worker's own phase / ask / check commands out of them)."""
     key = read_key(config)
     home = root / 'claude-api-home'
     home.mkdir(parents=True, exist_ok=True)
@@ -293,6 +295,11 @@ def run(meta, jd, config, root, status, save_status, kill_tree, cancel_requested
                     for block in (ev.get('message') or {}).get('content') or []:
                         if isinstance(block, dict) and block.get('type') == 'tool_use' and block.get('id'):
                             calls[block['id']] = describe_call(block)
+                            if on_tool is not None:
+                                try:
+                                    on_tool(block)
+                                except Exception as exc:    # never let it stop the billing and spend guards
+                                    activity.write(time.strftime('%H:%M:%S') + f'  bridge could not read a tool call: {exc!r}\n')
                 if ev.get('type') == 'system' and ev.get('subtype') == 'permission_denied':
                     denials.append(calls.get(ev.get('tool_use_id')) or str(ev.get('tool_name') or '?'))
                     status['permission_denials'] = len(denials)

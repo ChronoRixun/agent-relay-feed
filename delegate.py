@@ -674,6 +674,13 @@ def agy_denied_text(denied):
             "or --mode full only with the owner's approval.")
 
 
+def tool_command(block):
+    """The full command line of a Claude tool call (`command` of Bash or PowerShell), or its whole
+    input as JSON: never shortened, so a long question reaches the board, and its answer, intact."""
+    params = block.get("input") if isinstance(block.get("input"), dict) else {}
+    return params["command"] if isinstance(params.get("command"), str) else json.dumps(params)
+
+
 def agy_tool_text(info):
     """`run_command: <command line>` or `<tool>: <first argument>` for an agy tool step."""
     params = info.get("parameters") or {}
@@ -1204,9 +1211,13 @@ def cmd_runner(args):
         try:
             if not str(meta.get("approved") or "").strip():
                 raise RuntimeError("Claude API run requires --approved with the owner's specific approval note")
+            # claude_api.run reads the CLI's events itself, so it hands each tool call over here: the
+            # worker's ask, phase and check commands must reach the journal, the board and alerts
+            tail = ActivityTail(meta, jd)
             state, rc, extra = claude_api.run(
                 meta, jd, CONFIG, DELEGATE_ROOT, status,
-                lambda: save_json(jd / "status.json", status), kill_tree, cancel_requested)
+                lambda: save_json(jd / "status.json", status), kill_tree, cancel_requested,
+                on_tool=lambda block: tail.worker_said(tool_command(block), starting=True, finished=True))
         except Exception as e:
             state, extra = "failed", [str(e)]
         finalize(jd, meta, status, state, rc, extra)

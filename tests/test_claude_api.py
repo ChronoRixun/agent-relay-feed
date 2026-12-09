@@ -61,6 +61,13 @@ if case == 'running-cost':
     emit(dict(type='system', subtype='cost', total_cost_usd=3.5))
     time.sleep(4)
     Path('should-not-exist').write_text('budget guard was too slow')
+if case == 'ask':
+    job = os.environ.get('FAKE_JOB', 'fake-job')
+    long = 'Which mode should the follow-up use? ' + 'Findings so far: ' + 'detail ' * 80 + 'End of question.'
+    for i, command in enumerate([f'python "D:/x/delegate.py" phase --job {job} "Reading the shaders"',
+                                 f'python "D:/x/delegate.py" ask --job {job} "{long}"']):
+        emit(dict(type='assistant', message=dict(content=[dict(type='tool_use', id=f'ask{i}', name='Bash',
+             input=dict(command=command, run_in_background=True))])))
 emit(dict(type='assistant', message=dict(content=[dict(type='text', text='hello ' + key)])))
 sys.stderr.write('synthetic stderr ' + key[:20]); sys.stderr.flush()
 time.sleep(.03)
@@ -126,6 +133,23 @@ class ClaudeApiTests(unittest.TestCase):
         for path in self.storage.rglob('*'):
             if path.is_file():
                 self.assertNotIn(FAKE_KEY, path.read_text(encoding='utf-8'), str(path))
+
+    def test_worker_questions_and_stages_reach_the_board(self):
+        with patch.object(D.notify, 'question') as alert:
+            jd, _meta, st = self.run_job('ask')
+        self.assertEqual(st['state'], 'done', st)
+        kinds = [e['kind'] for e in D.read_journal(jd)]
+        self.assertEqual(kinds, ['started', 'phase', 'asked', 'done'])
+        self.assertEqual(D.phase_info(jd)['phase'], 'Reading the shaders')
+        question = next(e['text'] for e in D.read_journal(jd) if e['kind'] == 'asked')
+        # the whole question, not the shortened activity-log line
+        self.assertTrue(question.startswith('Which mode should the follow-up use?'))
+        self.assertTrue(question.endswith('End of question.'))
+        alert.assert_called_once()
+        # a question that was never answered is not counted twice when the worker asks again
+        D.ActivityTail(D.load_json(jd / 'meta.json'), jd).worker_said(
+            f'python "D:/x/delegate.py" ask --job {jd.name} "{question}"', starting=True, finished=True)
+        self.assertEqual([e['kind'] for e in D.read_journal(jd)].count('asked'), 1)
 
     def test_success_redacted_cost_ledger_feed_and_spend(self):
         jd, meta, st = self.run_job()
