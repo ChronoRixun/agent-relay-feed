@@ -31,10 +31,17 @@ SPECS = [
     dict(name="gpt-astra62-high", profile="gpt-astra62-high"),
     dict(name="gpt-terra-med", profile="gpt-terra-med"),
     dict(name="gpt-terra-high", profile="gpt-terra-high"),
+    dict(name="gpt-luna-med", profile="gpt-luna-med",
+         about="GPT-6-Luna: OpenAI's fast, affordable model for easier tasks; routine chores, scripted edits, "
+               "log and file triage, and simple fixes, where Terra or Sol would be overkill."),
+    dict(name="gpt-luna-high", profile="gpt-luna-high",
+         about="GPT-6-Luna: OpenAI's fast, affordable model for easier tasks, at high effort; routine work that "
+               "needs a little more care than gpt-luna-med."),
     dict(name="kimi-k28", profile="kimi-k28"),
     dict(name="kimi-k3", profile="kimi-k3"),
     dict(name="kimi-k31-pro", profile="kimi-k31-pro"),
     dict(name="claude-api-opus", profile="claude-api-opus"),
+    dict(name="claude-api-opus-med", profile="claude-api-opus-med"),
     dict(name="claude-api-sonnet", profile="claude-api-sonnet"),
     dict(name="claude-api-haiku", profile="claude-api-haiku"),
     # Nous Portal models: other model families, billed to Nous credits
@@ -61,15 +68,30 @@ SPECS = [
          about="Qwen4 Max, free promotion: the same model as nous-qwen-max at no cost while Nous Portal's promotion "
                "lasts. Prefer it to nous-qwen-max while it is free; it stops working, or starts costing, when the "
                "promotion ends."),
-    dict(name="nous-glm", profile="nous-glm",
-         about="Z.ai GLM 5.3: capable long-horizon coding model; a different-family second opinion on "
-               "implementation work."),
-    dict(name="nous-glm-flash", profile="nous-glm-flash",
+    dict(name="nous-glm54", profile="nous-glm54",
+         about="Z.ai GLM 5.4: the newest GLM, about half again GLM 5.3's price; long-horizon coding and a "
+               "different-family second opinion on implementation work."),
+    dict(name="nous-glm53", profile="nous-glm53",
+         about="Z.ai GLM 5.3: capable long-horizon coding model, cheaper than GLM 5.4; a different-family second "
+               "opinion on implementation work."),
+    dict(name="nous-glm53-flash", profile="nous-glm53-flash",
          about="Z.ai GLM 5.3 Flash: the cheap GLM, roughly a seventh of GLM 5.3's price; routine coding, chores "
-               "and quick second looks where full GLM 5.3 would be overkill."),
-    dict(name="nous-gemini-argon", profile="nous-gemini-argon",
-         about="Google Gemini 4 Argon: frontier reasoning from a lab not otherwise used; the expensive tier, so "
-               "use it for reviews of plans, diffs and conclusions, not long builds."),
+               "and quick second looks where a full GLM would be overkill."),
+    dict(name="nous-gemini-neon-med", profile="nous-gemini-neon-med",
+         about="Google Gemini 4 Neon at medium effort: Google's strong all-round model from a lab not otherwise "
+               "used; reviews, design questions and second opinions where speed matters."),
+    dict(name="nous-gemini-neon-high", profile="nous-gemini-neon-high",
+         about="Google Gemini 4 Neon at high effort: reviews of plans, diffs and conclusions, and hard design "
+               "questions; one of the dearer Nous models, so not for long builds."),
+    dict(name="nous-gemini-neon-xhigh", profile="nous-gemini-neon-xhigh",
+         about="Google Gemini 4 Neon at extra-high effort: the deepest Gemini reasoning on Nous, for the hardest "
+               "reviews and debugging; the most expensive Gemini option, so keep briefs focused."),
+    dict(name="nous-gemini-hydrogen-med", profile="nous-gemini-hydrogen-med",
+         about="Google Gemini 4 Hydrogen at medium effort: half Neon's price; routine coding, chores and quick "
+               "second looks from Google's family."),
+    dict(name="nous-gemini-hydrogen-high", profile="nous-gemini-hydrogen-high",
+         about="Google Gemini 4 Hydrogen at high effort: half Neon's price; implementation work and second "
+               "opinions that need more care than the medium variant."),
     # Google Antigravity models, run by the Antigravity CLI on the owner's Google account and plan quota
     dict(name="agy-hydrogen", profile="agy-hydrogen",
          about="Google Gemini 4 Hydrogen through Antigravity: the model of Antigravity's free plan (a weekly "

@@ -45,7 +45,7 @@ tools.
 ## Models from Nous Portal
 
 [Nous Portal](https://portal.nousresearch.com/models) sells access to many model families through one
-OpenAI-compatible API, billed to Nous credits. Ten of them are profiles here, each run by the Kimi CLI:
+OpenAI-compatible API, billed to Nous credits. Fifteen of them are profiles here, each run by the Kimi CLI:
 
 | Profile | Model | Suited to |
 |---|---|---|
@@ -56,9 +56,14 @@ OpenAI-compatible API, billed to Nous credits. Ten of them are profiles here, ea
 | `nous-qwen-flash` | Qwen3.8 Flash | cheap routine coding, a quick look from another family |
 | `nous-qwen-max` | Qwen4 Max | harder coding and second opinions from another family |
 | `nous-qwen-max-free` | Qwen4 Max (free promotion) | the same, at no cost while the promotion lasts |
-| `nous-glm` | Z.ai GLM 5.3 | long-horizon coding, a different-family opinion |
-| `nous-glm-flash` | Z.ai GLM 5.3 Flash | cheap routine coding and chores |
-| `nous-gemini-argon` | Google Gemini 4 Argon | reviews of plans, diffs and conclusions (the expensive tier) |
+| `nous-glm54` | Z.ai GLM 5.4 | long-horizon coding, a different-family opinion |
+| `nous-glm53` | Z.ai GLM 5.3 | the same, cheaper |
+| `nous-glm53-flash` | Z.ai GLM 5.3 Flash | cheap routine coding and chores |
+| `nous-gemini-neon-med`, `-high`, `-xhigh` | Google Gemini 4 Neon at medium, high or extra-high effort | reviews of plans, diffs and conclusions, hard design questions |
+| `nous-gemini-hydrogen-med`, `-high` | Google Gemini 4 Hydrogen at medium or high effort | routine work and second opinions from Google's family, at half Neon's price |
+
+The GLM profiles used to be called `nous-glm` and `nous-glm-flash`; `run` still accepts those names.
+`nous-gemini-argon` was retired; `run` refuses it and names Neon instead.
 
 Put your Nous API key alone in `~/.claude/delegate/nous-api-key.txt` (`nous_api_key_file`). Each job gets its own Kimi
 home folder inside its job folder whose `config.toml` names Nous Portal as a provider and reads the key from the
@@ -196,7 +201,7 @@ To use the relay from inside Antigravity rather than as a worker, see [ANTIGRAVI
 
 ## The relay agents
 
-All thirty-four relay variants come from one template:
+All forty-two relay variants come from one template:
 
 | Agent tool name | Delegate profile | Effort |
 |---|---|---|
@@ -213,10 +218,13 @@ All thirty-four relay variants come from one template:
 | `gpt-astra62-high` | `gpt-astra62-high` | high |
 | `gpt-terra-med` | `gpt-terra-med` | medium |
 | `gpt-terra-high` | `gpt-terra-high` | high |
+| `gpt-luna-med` | `gpt-luna-med` | medium |
+| `gpt-luna-high` | `gpt-luna-high` | high |
 | `kimi-k28` | `kimi-k28` | max |
 | `kimi-k3` | `kimi-k3` | high |
 | `kimi-k31-pro` | `kimi-k31-pro` | max |
 | `claude-api-opus` | `claude-api-opus` | high |
+| `claude-api-opus-med` | `claude-api-opus-med` | medium |
 | `claude-api-sonnet` | `claude-api-sonnet` | high |
 | `claude-api-haiku` | `claude-api-haiku` | medium |
 | `nous-deepseek-pro` | `nous-deepseek-pro` | high |
@@ -226,9 +234,14 @@ All thirty-four relay variants come from one template:
 | `nous-qwen-flash` | `nous-qwen-flash` | default |
 | `nous-qwen-max` | `nous-qwen-max` | high |
 | `nous-qwen-max-free` | `nous-qwen-max-free` | high |
-| `nous-glm` | `nous-glm` | high |
-| `nous-glm-flash` | `nous-glm-flash` | high |
-| `nous-gemini-argon` | `nous-gemini-argon` | high |
+| `nous-glm54` | `nous-glm54` | high |
+| `nous-glm53` | `nous-glm53` | high |
+| `nous-glm53-flash` | `nous-glm53-flash` | high |
+| `nous-gemini-neon-med` | `nous-gemini-neon-med` | medium |
+| `nous-gemini-neon-high` | `nous-gemini-neon-high` | high |
+| `nous-gemini-neon-xhigh` | `nous-gemini-neon-xhigh` | xhigh |
+| `nous-gemini-hydrogen-med` | `nous-gemini-hydrogen-med` | medium |
+| `nous-gemini-hydrogen-high` | `nous-gemini-hydrogen-high` | high |
 | `agy-hydrogen` | `agy-hydrogen` | high |
 | `agy-neon-high` | `agy-neon-high` | high |
 | `agy-neon-xhigh` | `agy-neon-xhigh` | xhigh |

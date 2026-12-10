@@ -42,12 +42,16 @@ MODELS = {
                            prices=(1.425e-6, 0.0713e-6, 4.275e-6)),
     "nous/qwen4-max-free": dict(id="qwen/qwen4-max:free", efforts=["low", "high", "xhigh"], context=1000000,
                                 free=True, prices=(1.425e-6, 0.0713e-6, 4.275e-6)),
+    "nous/glm-5.4": dict(id="z-ai/glm-5.4", efforts=["low", "high", "max"],
+                         prices=(1.40e-6, 0.26e-6, 4.40e-6)),
     "nous/glm-5.3": dict(id="z-ai/glm-5.3", efforts=["low", "high", "max"],
                          prices=(0.91e-6, 0.169e-6, 2.86e-6)),
     "nous/glm-5.3-flash": dict(id="z-ai/glm-5.3-flash", efforts=["low", "high", "max"],
                                prices=(0.12e-6, 0.024e-6, 0.40e-6)),
-    "nous/gemini-4-argon": dict(id="google/gemini-4-argon", efforts=["low", "medium", "high"],
-                                prices=(2.0e-6, 0.1e-6, 10.0e-6)),
+    "nous/gemini-4-neon": dict(id="google/gemini-4-neon", efforts=["low", "medium", "high", "xhigh"],
+                               prices=(3.0e-6, 0.15e-6, 15.0e-6)),
+    "nous/gemini-4-hydrogen": dict(id="google/gemini-4-hydrogen", efforts=["low", "medium", "high", "xhigh"],
+                                   prices=(1.5e-6, 0.075e-6, 7.5e-6)),
 }
 
 

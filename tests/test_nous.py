@@ -113,11 +113,18 @@ class NousUnitTests(unittest.TestCase):
         self.assertFalse(C._valid('nous_max_usd_per_job', -1))
 
     def test_relay_definitions_describe_the_model_and_billing(self):
-        spec = next(s for s in I.SPECS if s['name'] == 'nous-gemini-argon')
+        spec = next(s for s in I.SPECS if s['name'] == 'nous-gemini-neon-xhigh')
         text = I.generate(spec, home=Path('/home/x'), delegate=Path('/x/delegate.py'), python=Path('/usr/bin/python'))
-        self.assertIn('Gemini 4 Argon', text)
+        self.assertIn('Gemini 4 Neon extra high', text)
         self.assertIn('Billed to Nous Portal credits', text)
-        self.assertIn('run nous-gemini-argon', text)
+        self.assertIn('run nous-gemini-neon-xhigh', text)
+
+    def test_every_nous_profile_has_a_model_and_a_supported_effort(self):
+        for name, prof in D.PROFILES.items():
+            if prof.get('provider') == 'nous':
+                with self.subTest(profile=name):
+                    model = N.MODELS[prof['model']]
+                    self.assertTrue(prof['effort'] == 'default' or prof['effort'] in model['efforts'], prof)
 
 
 class NousRunTests(unittest.TestCase):
@@ -138,7 +145,7 @@ class NousRunTests(unittest.TestCase):
         self.brief.write_text('Do the thing.', encoding='utf-8')
 
     def run_job(self, **kw):
-        args = dict(profile='nous-glm', prompt_file=str(self.brief), cwd=str(self.td), mode='read', preamble=[],
+        args = dict(profile='nous-glm53', prompt_file=str(self.brief), cwd=str(self.td), mode='read', preamble=[],
                     effort=None, add_dir=[], resume=None, wait=0, max_minutes=30, approved=None, max_usd=None,
                     name='Second opinion', after=None, after_ok=False)
         args.update(kw)
@@ -146,6 +153,14 @@ class NousRunTests(unittest.TestCase):
             D.cmd_run(SimpleNamespace(**args))
         jd = self.spawned[-1]
         return jd, json.loads((jd / 'meta.json').read_text())
+
+    def test_old_names_still_run_and_retired_ones_say_what_to_use(self):
+        _jd, meta = self.run_job(profile='nous-glm-flash')
+        self.assertEqual((meta['profile'], meta['model']), ('nous-glm53-flash', 'nous/glm-5.3-flash'))
+        with self.assertRaises(SystemExit) as caught:
+            self.run_job(profile='nous-gemini-argon')
+        self.assertIn('retired', str(caught.exception.code))
+        self.assertIn('nous-gemini-neon-high', str(caught.exception.code))
 
     def test_meta_has_its_own_kimi_home_prices_and_default_cap(self):
         jd, meta = self.run_job()
@@ -203,13 +218,13 @@ class NousRunTests(unittest.TestCase):
         self.assertAlmostEqual(usd, 100_000 * prompt + 900_000 * cached + 20_000 * completion, places=6)
         saved = json.loads((jd / 'status.json').read_text())
         self.assertEqual(saved['usage']['cached_input_tokens'], 900_000)
-        (self.td / 'agents' / 'nous-glm' / 'reports').mkdir(parents=True, exist_ok=True)
+        (self.td / 'agents' / 'nous-glm53' / 'reports').mkdir(parents=True, exist_ok=True)
         (jd / 'events.jsonl').write_text('', encoding='utf-8')
         (jd / 'result.md').write_text('Looks right.', encoding='utf-8')
         with patch.object(D.notify, 'send', return_value=[]):
             D.finalize(jd, meta, status, None, 0)
         entry = json.loads((self.td / N.LEDGER).read_text().splitlines()[-1])
-        self.assertEqual((entry['agent'], entry['model']), ('nous-glm', 'z-ai/glm-5.3'))
+        self.assertEqual((entry['agent'], entry['model']), ('nous-glm53', 'z-ai/glm-5.3'))
         self.assertAlmostEqual(entry['total_cost_usd'], usd, places=6)
         self.assertEqual(N.month_spend(self.td), round(usd, 4))
         out = io.StringIO()

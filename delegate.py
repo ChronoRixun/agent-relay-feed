@@ -55,6 +55,8 @@ from delegate_config import (CONFIG, TRANSIENT, ignored_activity_path, lease_cou
 PROFILES = {
     "claude-api-opus": dict(backend="claude-api", model="claude-opus-5-5", effort="high",
                             label="Claude Opus 5.5 (high)"),
+    "claude-api-opus-med": dict(backend="claude-api", model="claude-opus-5-5", effort="medium",
+                                label="Claude Opus 5.5 (medium)"),
     "claude-api-sonnet": dict(backend="claude-api", model="claude-sonnet-5-5", effort="high",
                               label="Claude Sonnet 5.5 (high)"),
     "claude-api-haiku": dict(backend="claude-api", model="claude-haiku-5-5", effort="medium",
@@ -81,6 +83,10 @@ PROFILES = {
                           label="GPT-6.1-Terra (medium)"),
     "gpt-terra-high": dict(backend="codex", model="gpt-6.1-terra", effort="high",
                            label="GPT-6.1-Terra (high)"),
+    "gpt-luna-med": dict(backend="codex", model="gpt-6-luna", effort="medium",
+                         label="GPT-6-Luna (medium)"),
+    "gpt-luna-high": dict(backend="codex", model="gpt-6-luna", effort="high",
+                          label="GPT-6-Luna (high)"),
     "kimi-k28": dict(backend="kimi", model="kimi-code/kimi-for-coding", effort="max",
                      label="Kimi K2.8 Preview"),
     "kimi-k3": dict(backend="kimi", model="kimi-code/k3", effort="high",
@@ -102,12 +108,23 @@ PROFILES = {
                           label="Qwen4 Max (Nous)"),
     "nous-qwen-max-free": dict(backend="kimi", provider="nous", model="nous/qwen4-max-free", effort="high",
                                label="Qwen4 Max free promo (Nous)"),
-    "nous-glm": dict(backend="kimi", provider="nous", model="nous/glm-5.3", effort="high",
-                     label="GLM 5.3 (Nous)"),
-    "nous-glm-flash": dict(backend="kimi", provider="nous", model="nous/glm-5.3-flash", effort="high",
-                           label="GLM 5.3 Flash (Nous)"),
-    "nous-gemini-argon": dict(backend="kimi", provider="nous", model="nous/gemini-4-argon", effort="high",
-                              label="Gemini 4 Argon (Nous)"),
+    "nous-glm54": dict(backend="kimi", provider="nous", model="nous/glm-5.4", effort="high",
+                       label="GLM 5.4 (Nous)"),
+    "nous-glm53": dict(backend="kimi", provider="nous", model="nous/glm-5.3", effort="high",
+                       label="GLM 5.3 (Nous)"),
+    "nous-glm53-flash": dict(backend="kimi", provider="nous", model="nous/glm-5.3-flash", effort="high",
+                             label="GLM 5.3 Flash (Nous)"),
+    # Kimi-run jobs show their label as is, so these labels carry the effort
+    "nous-gemini-neon-med": dict(backend="kimi", provider="nous", model="nous/gemini-4-neon", effort="medium",
+                                 label="Gemini 4 Neon medium (Nous)"),
+    "nous-gemini-neon-high": dict(backend="kimi", provider="nous", model="nous/gemini-4-neon", effort="high",
+                                  label="Gemini 4 Neon high (Nous)"),
+    "nous-gemini-neon-xhigh": dict(backend="kimi", provider="nous", model="nous/gemini-4-neon", effort="xhigh",
+                                   label="Gemini 4 Neon extra high (Nous)"),
+    "nous-gemini-hydrogen-med": dict(backend="kimi", provider="nous", model="nous/gemini-4-hydrogen", effort="medium",
+                                     label="Gemini 4 Hydrogen medium (Nous)"),
+    "nous-gemini-hydrogen-high": dict(backend="kimi", provider="nous", model="nous/gemini-4-hydrogen", effort="high",
+                                      label="Gemini 4 Hydrogen high (Nous)"),
     # Google Antigravity models, run by the Antigravity CLI (agy) on the owner's Google account. `plan` says which
     # Antigravity plan the model needs: the free plan has only Gemini 4 Hydrogen.
     "agy-hydrogen": dict(backend="agy", model="gemini-4-hydrogen-high", effort="high", plan="free",
@@ -121,6 +138,10 @@ PROFILES = {
     "agy-orchestrator": dict(backend="agy", model="gemini-pro-orchestrator-neon", effort="high", plan="pro",
                              label="Orchestrator, Neon (Antigravity)"),
 }
+# Old names `run` still accepts, so briefs and relays written before a rename keep working.
+PROFILE_ALIASES = {"nous-glm": "nous-glm53", "nous-glm-flash": "nous-glm53-flash"}
+# Names that no longer run, with what to use instead.
+RETIRED_PROFILES = {"nous-gemini-argon": "use nous-gemini-neon-high (or nous-gemini-neon-xhigh for the hardest reviews)"}
 
 HOME = Path.home()
 DELEGATE_ROOT = HOME / ".claude" / "delegate"
@@ -1478,6 +1499,9 @@ def build_prompt(args, meta, brief, preambles):
 
 
 def cmd_run(args):
+    if args.profile in RETIRED_PROFILES:
+        sys.exit(f"error: agent {args.profile!r} was retired: {RETIRED_PROFILES[args.profile]}")
+    args.profile = PROFILE_ALIASES.get(args.profile, args.profile)
     prof = PROFILES.get(args.profile)
     if not prof:
         sys.exit(f"error: unknown agent {args.profile!r}; choose from {', '.join(PROFILES)}")

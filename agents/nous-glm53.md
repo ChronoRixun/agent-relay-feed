@@ -1,10 +1,10 @@
 ---
-name: nous-glm
-description: "Z.ai GLM 5.3: capable long-horizon coding model; a different-family second opinion on implementation work. External worker: GLM 5.3 (Nous) from Nous Portal, running in the Kimi CLI. Give it a self-contained brief with goal, working directory, paths, evidence, constraints, permitted edits and the report you want. Say 'read-only' for analysis. Send follow-ups to the same agent to continue its session. Kimi runs unsandboxed without approval prompts. Billed to Nous Portal credits (small monthly budget) with a per-job spend cap; pass --max-usd only if the caller sets one."
+name: nous-glm53
+description: "Z.ai GLM 5.3: capable long-horizon coding model, cheaper than GLM 5.4; a different-family second opinion on implementation work. External worker: GLM 5.3 (Nous) from Nous Portal, running in the Kimi CLI. Give it a self-contained brief with goal, working directory, paths, evidence, constraints, permitted edits and the report you want. Say 'read-only' for analysis. Send follow-ups to the same agent to continue its session. Kimi runs unsandboxed without approval prompts. Billed to Nous Portal credits (small monthly budget) with a per-job spend cap; pass --max-usd only if the caller sets one."
 model: haiku
 tools: Bash, Read, Write
 ---
-<!-- generated-by: agent-relay-feed sha256:1ea993610389c675c44783a0e650c3318ce1c4c8a1ccd976aabe9322e626c520 -->
+<!-- generated-by: agent-relay-feed sha256:47791fb825ffea08957192e0c00e8e75cd27bbef09f75b2b9848bca9bb6f9bb8 -->
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 ChronoRixun -->
@@ -32,7 +32,7 @@ Use the Write tool to save the caller's request as a Markdown file at `<resolved
 Run this with the Bash tool and **always set the Bash timeout to 600000**:
 
 ```
-python "${CLAUDE_PLUGIN_ROOT}/delegate.py" run nous-glm --name "<3-6 word title of the task>" --prompt-file "<brief path>" --cwd "<working directory>" --mode <mode>
+python "${CLAUDE_PLUGIN_ROOT}/delegate.py" run nous-glm53 --name "<3-6 word title of the task>" --prompt-file "<brief path>" --cwd "<working directory>" --mode <mode>
 ```
 
 - `--name`: a short title for the task in your own words (it is what the owner sees on the status board and in alerts).
@@ -55,7 +55,7 @@ The output starts with `STARTED: <job id>` and then a `STATUS:` line.
 
 Reply with:
 
-1. One line: `nous-glm | job <job id> | <status> | <duration> | session <session id or none>`
+1. One line: `nous-glm53 | job <job id> | <status> | <duration> | session <session id or none>`
 2. Every line printed before `----- RESULT -----` that starts with `VERDICT:`, `SUMMARY:`, `FLAG:`, `SCREENSHOT:`, `COMMIT:`, `CHECKS:`, `OPEN:`, `YOUR TURN:`, `CLEANUP:`, `APPROVAL RECORDED:`, `API COST`, `NOUS COST`, `TEMP LEFT:` or `FIX:`, **verbatim** and in order. These are the bridge's own checks of the result; never drop a `FLAG` line.
 3. The text between `----- RESULT -----` and `----- END RESULT -----`, **verbatim**. Do not paraphrase, trim, reformat or add commentary, and do not check the model's claims; the caller will judge them.
 4. If the status is not `done`, include the ERRORS and STDERR lines exactly as printed.

@@ -26,10 +26,13 @@ Select one of the plugin agents using its full namespaced name:
 | `agent-relay-feed:gpt-astra62-high` | Codex | high |
 | `agent-relay-feed:gpt-terra-med` | Codex | medium |
 | `agent-relay-feed:gpt-terra-high` | Codex | high |
+| `agent-relay-feed:gpt-luna-med` | Codex | medium |
+| `agent-relay-feed:gpt-luna-high` | Codex | high |
 | `agent-relay-feed:kimi-k28` | Kimi | max |
 | `agent-relay-feed:kimi-k3` | Kimi | high |
 | `agent-relay-feed:kimi-k31-pro` | Kimi | max |
 | `agent-relay-feed:claude-api-opus` | Claude API credits | high |
+| `agent-relay-feed:claude-api-opus-med` | Claude API credits | medium |
 | `agent-relay-feed:claude-api-sonnet` | Claude API credits | high |
 | `agent-relay-feed:claude-api-haiku` | Claude API credits | medium |
 | `agent-relay-feed:nous-deepseek-pro` | Nous Portal credits (Kimi CLI) | high |
@@ -39,9 +42,14 @@ Select one of the plugin agents using its full namespaced name:
 | `agent-relay-feed:nous-qwen-flash` | Nous Portal credits (Kimi CLI) | default |
 | `agent-relay-feed:nous-qwen-max` | Nous Portal credits (Kimi CLI) | high |
 | `agent-relay-feed:nous-qwen-max-free` | Nous Portal free promotion (Kimi CLI) | high |
-| `agent-relay-feed:nous-glm` | Nous Portal credits (Kimi CLI) | high |
-| `agent-relay-feed:nous-glm-flash` | Nous Portal credits (Kimi CLI) | high |
-| `agent-relay-feed:nous-gemini-argon` | Nous Portal credits (Kimi CLI) | high |
+| `agent-relay-feed:nous-glm54` | Nous Portal credits (Kimi CLI) | high |
+| `agent-relay-feed:nous-glm53` | Nous Portal credits (Kimi CLI) | high |
+| `agent-relay-feed:nous-glm53-flash` | Nous Portal credits (Kimi CLI) | high |
+| `agent-relay-feed:nous-gemini-neon-med` | Nous Portal credits (Kimi CLI) | medium |
+| `agent-relay-feed:nous-gemini-neon-high` | Nous Portal credits (Kimi CLI) | high |
+| `agent-relay-feed:nous-gemini-neon-xhigh` | Nous Portal credits (Kimi CLI) | xhigh |
+| `agent-relay-feed:nous-gemini-hydrogen-med` | Nous Portal credits (Kimi CLI) | medium |
+| `agent-relay-feed:nous-gemini-hydrogen-high` | Nous Portal credits (Kimi CLI) | high |
 | `agent-relay-feed:agy-hydrogen` | Antigravity, free plan | high |
 | `agent-relay-feed:agy-neon-high` | Antigravity, Pro or Ultra plan | high |
 | `agent-relay-feed:agy-neon-xhigh` | Antigravity, Pro or Ultra plan | xhigh |
