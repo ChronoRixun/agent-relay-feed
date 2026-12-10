@@ -172,7 +172,10 @@ MODE_RULES = {
     "full": "MODE: FULL ACCESS. Use it carefully and only for what the brief asks.",
 }
 COMMON_RULES = ("Do not commit, push, publish or send anything unless the brief explicitly "
-                "asks you to. Do not launch games or drive the desktop unless asked.")
+                "asks you to. Do not launch games or drive the desktop unless asked. Never create, change or "
+                "delete anything under ~/.claude or ~/.kimi* (the settings of Claude Code, of this bridge and "
+                "of Kimi, and other jobs' state), not even an empty file, except your own progress notes and "
+                "this job's temp folder.")
 PHASE_RULES = ("Supervision: people are supervising this job and can talk to you while you work.\n"
                "Whenever you start a new stage of the work, first run this command:\n"
                "  {command} phase --job {job} \"<3-8 words naming the stage>\"\n"

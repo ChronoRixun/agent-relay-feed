@@ -121,6 +121,27 @@ class OutsideWritesTests(unittest.TestCase):
         self.assertIn('f:/work/sibling/out.txt', found[0])
         self.assertIn('--add-dir', found[0])
 
+    def test_settings_folders_get_a_finding_of_their_own(self):
+        found = self.check(
+            call('Shell', command='cat >> "/c/Users/sam/.claude/delegate/projects/../agent-disabled" 2>/dev/null; '
+                                  'cat >> "C:/Users/sam/.claude/delegate/placeholder"'),
+            call('Shell', command='cat >> /c/Users/sam/.kimi-noop'),
+            call('Write', path='C:\\Users\\sam\\.claude\\demos', content=''),
+            call('Edit', path='E:/shared/other/main.c', old_string='a', new_string='b'),
+            call('Write', path='C:/Users/sam/.claude/delegate/jobs/job-a/progress.md', content='x'))   # its own job
+        self.assertEqual(len(found), 2)
+        self.assertIn('touched settings folders no job may change (~/.claude, ~/.kimi*): 4 paths', found[0])
+        for path in ('c:/users/sam/.claude/delegate/agent-disabled', 'c:/users/sam/.claude/delegate/placeholder',
+                     'c:/users/sam/.kimi-noop', 'c:/users/sam/.claude/demos'):
+            self.assertIn(path, found[0])
+        self.assertIn("wrote or deleted outside the job's folders (1 path), e.g. e:/shared/other/main.c", found[1])
+        self.assertNotIn('job-a', ' '.join(found))
+        # a folder whose name only starts the same is not a settings folder
+        self.assertIn("outside the job's folders", self.check(call('Write', path='C:/Users/sam/.claudette/x', content=''))[0])
+
+    def test_workers_are_told_to_leave_settings_folders_alone(self):
+        self.assertIn('Never create, change or delete anything under ~/.claude or ~/.kimi*', D.COMMON_RULES)
+
     def test_add_dir_allows_a_folder(self):
         event = call('Edit', path='E:/shared/other/main.c', old_string='a', new_string='b')
         self.assertEqual(len(self.check(event)), 1)
@@ -178,7 +199,8 @@ class OutsideWritesTests(unittest.TestCase):
     def test_the_owners_extra_folders_and_the_workers_own_folder(self):
         events = [call('Bash', command='mkdir -p "/c/Users/sam/Documents/TheApp/copy-1/save"'),
                   call('Bash', command='rm -rf C:/Users/sam/.kimi-code/sessions/old')]
-        self.assertEqual(len(self.check(*events)), 1)
+        # without the job's own allowances, Kimi's home is a settings folder and the other path is elsewhere
+        self.assertEqual(len(self.check(*events)), 2)
         with temporary_directory() as td, patch.dict(D.CONFIG, guard_allow_dirs=['C:/Users/sam/Documents/TheApp']), \
              patch.dict(D.os.environ, KIMI_CODE_HOME='C:/Users/sam/.kimi-code'):
             roots = D.write_roots(Path(td) / 'jobs' / 'job-a', dict(backend='kimi', profile='example', add_dirs=['D:/extra']))

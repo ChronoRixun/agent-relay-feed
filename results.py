@@ -392,10 +392,24 @@ def outside_writes(events, *, cwd, allowed=(), home=None):
                 outside.setdefault(place, how)
     if not outside:
         return []
-    shown = "; ".join(f"{p} (by {how})" for p, how in list(outside.items())[:3])
-    return [dict(ok=False, text=f"GUARD: wrote or deleted outside the job's folders ({len(outside)} "
-                                f"path{'s' if len(outside) != 1 else ''}), e.g. {shown}; check the brief allowed it "
-                                "(allow a folder with --add-dir)")]
+    # ~/.claude (Claude Code's and this bridge's settings, other jobs' state) and ~/.kimi* (Kimi's)
+    # are never a job's to change: listed on their own, first and in full, so they cannot be missed
+    base = _place(home, cwd, home) or ""
+    own = lambda p: inside(p, [base + "/.claude"]) or p.startswith(base + "/.kimi")
+    settings = {p: how for p, how in outside.items() if own(p)}
+    elsewhere = {p: how for p, how in outside.items() if p not in settings}
+    found = []
+    if settings:
+        shown = "; ".join(f"{p} (by {how})" for p, how in list(settings.items())[:10])
+        found.append(dict(ok=False, text=f"GUARD: touched settings folders no job may change (~/.claude, ~/.kimi*): "
+                                         f"{len(settings)} path{'s' if len(settings) != 1 else ''}: {shown}; check "
+                                         "and remove what the worker left there"))
+    if elsewhere:
+        shown = "; ".join(f"{p} (by {how})" for p, how in list(elsewhere.items())[:3])
+        found.append(dict(ok=False, text=f"GUARD: wrote or deleted outside the job's folders ({len(elsewhere)} "
+                                         f"path{'s' if len(elsewhere) != 1 else ''}), e.g. {shown}; check the brief "
+                                         "allowed it (allow a folder with --add-dir)"))
+    return found
 
 
 # ---------------------------------------------------------------- deleting the job's own folders

@@ -178,7 +178,10 @@ example command. It reports after the fact and cannot stop anything, and a brief
 only an instruction. When such a job ends, its tool calls are read back and any file written or deleted outside the
 job's working directory, its `--add-dir` folders, its own delegate job and agent folders, the worker program's own
 folder and the system temp folder is flagged, with up to three paths and what wrote them:
-`GUARD: wrote or deleted outside the job's folders (2 paths), e.g. d:/other/main.c (by the Edit tool); ...`. File tools
+`GUARD: wrote or deleted outside the job's folders (2 paths), e.g. d:/other/main.c (by the Edit tool); ...`. Paths
+under `~/.claude` or `~/.kimi*` (Claude Code's, the bridge's and Kimi's settings, and other jobs' state) get a finding
+of their own, listed first and in full: `GUARD: touched settings folders no job may change (~/.claude, ~/.kimi*): ...`;
+every brief also tells workers to leave those folders alone. File tools
 give exact paths. Shell commands are read by rule of thumb: absolute paths that follow a deleting, writing or moving
 command, the destination of a copy, a redirect, `git -C <repo>` with a subcommand that changes the checkout, and
 `delegate.py save` or `capture`. Reading elsewhere is never flagged. Relative paths, and paths a script builds while it
