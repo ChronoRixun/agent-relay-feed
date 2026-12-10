@@ -79,10 +79,6 @@ PROFILES = {
                             label="GPT-6.2-Astra (medium)"),
     "gpt-astra62-high": dict(backend="codex", model="gpt-6.2-astra", effort="high",
                              label="GPT-6.2-Astra (high)"),
-    "gpt-terra-med": dict(backend="codex", model="gpt-6.1-terra", effort="medium",
-                          label="GPT-6.1-Terra (medium)"),
-    "gpt-terra-high": dict(backend="codex", model="gpt-6.1-terra", effort="high",
-                           label="GPT-6.1-Terra (high)"),
     "gpt-luna-med": dict(backend="codex", model="gpt-6-luna", effort="medium",
                          label="GPT-6-Luna (medium)"),
     "gpt-luna-high": dict(backend="codex", model="gpt-6-luna", effort="high",
@@ -141,7 +137,11 @@ PROFILES = {
 # Old names `run` still accepts, so briefs and relays written before a rename keep working.
 PROFILE_ALIASES = {"nous-glm": "nous-glm53", "nous-glm-flash": "nous-glm53-flash"}
 # Names that no longer run, with what to use instead.
-RETIRED_PROFILES = {"nous-gemini-argon": "use nous-gemini-neon-high (or nous-gemini-neon-xhigh for the hardest reviews)"}
+RETIRED_PROFILES = {
+    "nous-gemini-argon": "use nous-gemini-neon-high (or nous-gemini-neon-xhigh for the hardest reviews)",
+    "gpt-terra-med": "use gpt-luna-med for routine work, or gpt-sol62-med for implementation",
+    "gpt-terra-high": "use gpt-luna-high for routine work, or gpt-sol62-high for implementation",
+}
 
 HOME = Path.home()
 DELEGATE_ROOT = HOME / ".claude" / "delegate"

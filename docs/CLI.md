@@ -89,7 +89,7 @@ does not also report it, unless that agent stops coming back for 90 seconds.
 
 ```sh
 python delegate.py run gpt-sol-med --prompt-file next.md --cwd /work/repo --after <job_id> --wait 0
-python delegate.py run gpt-terra-high --prompt-file gates.md --after <job_id> --after agent-<id> --after-ok --wait 0
+python delegate.py run gpt-luna-high --prompt-file gates.md --after <job_id> --after agent-<id> --after-ok --wait 0
 ```
 
 `--after` creates the job but holds it as `queued` until every job it names has ended; it then starts on its own. A

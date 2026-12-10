@@ -161,6 +161,10 @@ class NousRunTests(unittest.TestCase):
             self.run_job(profile='nous-gemini-argon')
         self.assertIn('retired', str(caught.exception.code))
         self.assertIn('nous-gemini-neon-high', str(caught.exception.code))
+        with self.assertRaises(SystemExit) as caught:
+            self.run_job(profile='gpt-terra-high')
+        self.assertIn('gpt-sol62-high', str(caught.exception.code))
+        self.assertNotIn('gpt-terra-high', D.PROFILES)
 
     def test_meta_has_its_own_kimi_home_prices_and_default_cap(self):
         jd, meta = self.run_job()

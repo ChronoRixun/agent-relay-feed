@@ -72,7 +72,7 @@ The worker reads it at its next stage change. Prefer this to cancelling and rest
 Put order on disk, not in the supervisor's memory:
 
 ```sh
-python delegate.py run gpt-terra-high --name "Run the gates" --prompt-file gates.md --after <job_id> --after-ok --wait 0
+python delegate.py run gpt-luna-high --name "Run the gates" --prompt-file gates.md --after <job_id> --after-ok --wait 0
 ```
 
 Queued jobs start on their own when what they wait for ends, and `board` lists them. Long commands go to `bg`, which

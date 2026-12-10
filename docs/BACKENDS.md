@@ -201,7 +201,7 @@ To use the relay from inside Antigravity rather than as a worker, see [ANTIGRAVI
 
 ## The relay agents
 
-All forty-two relay variants come from one template:
+All forty relay variants come from one template:
 
 | Agent tool name | Delegate profile | Effort |
 |---|---|---|
@@ -216,8 +216,6 @@ All forty-two relay variants come from one template:
 | `gpt-sol62-xhigh` | `gpt-sol62-xhigh` | xhigh |
 | `gpt-astra62-med` | `gpt-astra62-med` | medium |
 | `gpt-astra62-high` | `gpt-astra62-high` | high |
-| `gpt-terra-med` | `gpt-terra-med` | medium |
-| `gpt-terra-high` | `gpt-terra-high` | high |
 | `gpt-luna-med` | `gpt-luna-med` | medium |
 | `gpt-luna-high` | `gpt-luna-high` | high |
 | `kimi-k28` | `kimi-k28` | max |
@@ -248,7 +246,8 @@ All forty-two relay variants come from one template:
 | `agy-carbon` | `agy-carbon` | high |
 | `agy-orchestrator` | `agy-orchestrator` | high |
 
-Plugin installs prefix them with `agent-relay-feed:`. These labels are configured profiles, not promises of model
+Retired profiles (`gpt-terra-med`, `gpt-terra-high`, `nous-gemini-argon`) are refused by `run` with the name to use
+instead. Plugin installs prefix the relays with `agent-relay-feed:`. These labels are configured profiles, not promises of model
 availability; check `profiles` before the first delegation. How to install them is in [INSTALL](INSTALL.md).
 
 ## Adding a profile

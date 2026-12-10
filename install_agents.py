@@ -29,8 +29,6 @@ SPECS = [
     dict(name="gpt-sol62-xhigh", profile="gpt-sol62-xhigh", relay_model="sonnet"),
     dict(name="gpt-astra62-med", profile="gpt-astra62-med"),
     dict(name="gpt-astra62-high", profile="gpt-astra62-high"),
-    dict(name="gpt-terra-med", profile="gpt-terra-med"),
-    dict(name="gpt-terra-high", profile="gpt-terra-high"),
     dict(name="gpt-luna-med", profile="gpt-luna-med",
          about="GPT-6-Luna: OpenAI's fast, affordable model for easier tasks; routine chores, scripted edits, "
                "log and file triage, and simple fixes, where Terra or Sol would be overkill."),
