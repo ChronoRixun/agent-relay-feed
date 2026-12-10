@@ -201,3 +201,31 @@ class FeedCliTests(unittest.TestCase):
                 server.return_value.serve_forever.assert_called_once()
                 self.assertIn('manually', out.getvalue())
                 server.return_value.server_close.assert_called_once()
+
+
+class WindowTitleTests(unittest.TestCase):
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    def test_no_title_when_output_is_not_a_terminal(self):
+        self.assertIsNone(F.window_title('Agent Relay Feed', io.StringIO()))
+
+    def test_unix_terminals_get_the_title_and_it_is_put_back(self):
+        term = self.Terminal()
+        with patch.object(F.os, 'name', 'posix'):
+            restore = F.window_title('Agent Relay Feed :8765', term)
+        self.assertIn(']0;Agent Relay Feed :8765', term.getvalue())
+        self.assertTrue(term.getvalue().startswith(chr(27) + '[22;0t'))      # the old title is saved first
+        restore()
+        self.assertTrue(term.getvalue().endswith(chr(27) + '[23;0t'))        # and put back on exit
+
+    def test_the_feed_names_its_window_while_it_runs(self):
+        restored = []
+        with patch.object(F, 'ThreadingHTTPServer') as server, patch.object(F, 'Watcher'), \
+                patch.object(F, 'window_title', return_value=lambda: restored.append(True)) as title, \
+                contextlib.redirect_stdout(io.StringIO()):
+            server.return_value.server_port = 8765
+            F.main(['--host', '127.0.0.1'])
+        self.assertEqual(title.call_args[0][0], 'Agent Relay Feed :8765 (Ctrl+C to stop)')
+        self.assertEqual(restored, [True])

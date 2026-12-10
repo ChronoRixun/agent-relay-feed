@@ -15,6 +15,8 @@ browser. To read it from another computer or a phone on the same network, start 
 `feed_host`); the feed has no login, so do this only on a network you trust. `--dump` prints the same snapshot as JSON
 without starting a server or opening a browser, even with `--open`. In Claude Code, `/agent-relay-feed:feed` starts it
 for you. Settings are read when the feed starts, so restart it after changing the config or updating the code.
+Started in a terminal, the feed names its window or tab "Agent Relay Feed :8765 (Ctrl+C to stop)" while it runs, and
+puts the old title back when it stops.
 
 The same server has four pages:
 

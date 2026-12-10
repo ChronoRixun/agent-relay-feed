@@ -19,6 +19,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -897,6 +898,30 @@ def lan_address():
     return None if addr.startswith('127.') else addr
 
 
+def window_title(text, stream=None):
+    """Name this terminal window or tab (Windows Terminal, the Windows console, most Unix terminals)
+    while the feed runs, so a tab that runs it says so. Returns a function that puts the old title
+    back, or None when the output is not a terminal (started in the background, piped, a test)."""
+    stream = sys.stdout if stream is None else stream
+    try:
+        if not stream.isatty():
+            return None
+        if os.name == 'nt':
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            old = ctypes.create_unicode_buffer(1024)
+            had = kernel32.GetConsoleTitleW(old, len(old))
+            if not kernel32.SetConsoleTitleW(text):
+                return None
+            return lambda: kernel32.SetConsoleTitleW(old.value) if had else None
+        # xterm-style: save the title on the terminal's stack, set ours, and pop it again on exit
+        stream.write('\x1b[22;0t\x1b]0;' + text + '\x07')
+        stream.flush()
+        return lambda: (stream.write('\x1b[23;0t'), stream.flush())
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--host', default=CONFIG['feed_host'],
@@ -932,12 +957,18 @@ def main(argv=None):
             print(f'Browser did not open: {exc}; open {url} manually.', flush=True)
     if not a.demo:      # the demo leaves real queued jobs and alerts alone
         Watcher().start()
+    restore = window_title(f'Agent Relay Feed{" (demo)" if a.demo else ""} :{srv.server_port} (Ctrl+C to stop)')
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         srv.server_close()
+        if restore:
+            try:
+                restore()
+            except (OSError, ValueError):
+                pass
 
 
 if __name__ == '__main__':
