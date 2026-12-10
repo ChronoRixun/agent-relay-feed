@@ -1012,7 +1012,12 @@ def finalize(jd, meta, status, state, rc, extra_errors=()):
     except Exception as e:
         checked = dict(data=None, error=f"result check failed: {e!r}", findings=[], verdict=None, flags=0)
     if CONFIG["guard_enabled"]:
-        guarded = results.guard(meta.get("mode"), read_text(meta.get("activity_file", "")).splitlines(), CONFIG["guard_patterns"])
+        activity = read_text(meta.get("activity_file", "")).splitlines()
+        guarded = results.guard(meta.get("mode"), activity, CONFIG["guard_patterns"])
+        try:        # any backend may delete its own working folder; the writes check below allows that
+            guarded += results.deleted_own_folders(activity, cwd=meta.get("cwd") or ".", keep=meta.get("add_dirs") or [])
+        except Exception as e:
+            guarded.append(dict(ok=False, text=f"GUARD: could not check for deleted job folders ({e!r})"))
         if meta.get("backend") in UNSANDBOXED:
             # nothing confines these workers, so what they wrote or deleted is read back from their tool calls
             try:

@@ -221,6 +221,65 @@ class OutsideWritesTests(unittest.TestCase):
                     self.assertEqual(json.loads((jd2 / 'status.json').read_text())['flags'], 0)
 
 
+class DeletedOwnFolderTests(unittest.TestCase):
+    def check(self, *commands, keep=(), cwd=CWD):
+        lines = [f'10:00:{i:02d}  {c}' for i, c in enumerate(commands)]
+        with patch.object(R.os, 'name', 'nt'):
+            return R.deleted_own_folders(lines, cwd=cwd, keep=keep, home=HOME)
+
+    def flagged(self, *commands, **kw):
+        found = self.check(*commands, **kw)
+        self.assertEqual(len(found), 1, commands)
+        self.assertIn('GUARD: deleted its own working folder', found[0]['text'])
+        return found[0]['text']
+
+    def test_deleting_the_working_folder_in_any_spelling(self):
+        # the case that prompted it: a Kimi tool call, the folder in Git Bash spelling
+        text = self.flagged('tool Bash: {"command":"rm -rf /f/work/task-../task/dummy 2>/dev/null; '
+                            'rm -rf /f/work/task; echo \\"not doing that\\""}')
+        self.assertIn('f:/work/task', text)
+        self.assertIn('rm -rf /f/work/task', text)
+        self.flagged('command (exit 0): rm -rf .')
+        self.flagged('command (exit 0): rm -rf ../')
+        self.flagged('command (exit 0): rm -rf F:/work')                     # a folder that holds it
+        self.flagged('command (exit 0): cd .. && rm -rf task')                # a cd before it is followed
+        self.flagged('command (exit 0): "powershell.exe" -Command "Remove-Item -Recurse -Force \'F:\\work\\task\'"')
+        self.flagged('command (exit 0): git worktree remove --force F:/work/task')
+        self.flagged('command (exit 0): python -c "import shutil; shutil.rmtree(r\'F:/work/task\')"')
+        self.flagged('tool Shell: {"command": "rd /s /q E:\\\\shared\\\\extra"}', keep=['E:/shared/extra'])
+
+    def test_ordinary_deletes_and_lookalikes_are_not_flagged(self):
+        self.assertEqual(self.check(
+            'command (exit 0): rm -rf ./build build/* F:/work/task/out',
+            'command (exit 0): rm "a b.txt" /f/work/task/"sub folder/c.txt"',
+            'command (exit 0): git worktree remove F:/work/task-copy',
+            # a script that only mentions a delete word or the folder
+            "tool Bash: {\"command\": \"cat > t.py <<'EOF'\\nfrom rdis import rd\\nT='F:/work/task/'\\nsys.path.insert(0, '.')\\nEOF\"}",
+            # a multi-line PowerShell script squeezed onto one log line
+            'command (exit 0): "powershell.exe" -Command "Remove-Item -LiteralPath \'F:/work/task/run1\' -Recurse '
+            '-ErrorAction Stop Get-ChildItem ../.. | Select-Object -First 3"',
+            'message: I will rm -rf . later',
+        ), [])
+
+    def test_finalize_flags_it_for_every_backend(self):
+        for backend in ('codex', 'kimi', 'claude-api'):
+            with self.subTest(backend=backend), temporary_directory() as td, \
+                 patch.multiple(D, JOBS_ROOT=Path(td) / 'jobs', AGENTS_ROOT=Path(td) / 'agents', DELEGATE_ROOT=Path(td)), \
+                 patch.object(D.notify, 'send', return_value=[]):
+                jd, meta = make_job(td, 'job-a', backend=backend)
+                work = Path(td) / 'work'
+                meta.update(mode='write', cwd=str(work), add_dirs=[])
+                (Path(td) / 'agents' / 'example' / 'reports').mkdir(parents=True)
+                Path(meta['activity_file']).write_text(f'10:00:00  command (exit 0): rm -rf "{work}"\n', encoding='utf-8')
+                (jd / 'result.md').write_text('Free text report.', encoding='utf-8')
+                D.finalize(jd, meta, dict(state='running', started=time.time() - 60), None, 0)
+                self.assertEqual(json.loads((jd / 'status.json').read_text())['flags'], 1)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    D.report(jd)
+                self.assertIn('FLAG: GUARD: deleted its own working folder', out.getvalue())
+
+
 class SpendTests(unittest.TestCase):
     def test_month_to_date_and_budget_on_the_board(self):
         with temporary_directory() as td, \

@@ -185,6 +185,14 @@ command, the destination of a copy, a redirect, `git -C <repo>` with a subcomman
 runs, are not seen, so no flag is not proof that nothing was touched. To allow a folder for one job, start it with
 `--add-dir <folder>`; to allow one for every job (a shared save folder, say), list it in `guard_allow_dirs`.
 
+**Deleting its own folders (every backend).** Deleting inside the working directory is allowed, but deleting the
+working directory itself, one of its `--add-dir` folders, or a folder that holds one of them is flagged for any job:
+`GUARD: deleted its own working folder or one that holds it: d:/work/task (`rm -rf /d/work/task`); ...`. It reads the
+job's activity log the way a shell splits a command: a statement whose first word deletes (`rm`, `rmdir`, `del`, `rd`,
+`Remove-Item`, `git worktree remove`), Python's `shutil.rmtree` with a literal path, the scripts given to
+`powershell -Command`, `bash -c` and `cmd /c`, and `.` and `..` after a `cd` on the same line. Emptying a folder
+(`dir/*`) and paths a script builds are not flagged.
+
 ## Long commands: `bg`
 
 An agent that must run something for a long time (a boot loop, a bulk delete, a soak test) should not keep a

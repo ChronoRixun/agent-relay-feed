@@ -20,6 +20,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import struct
 import subprocess
 import tempfile
@@ -395,6 +396,99 @@ def outside_writes(events, *, cwd, allowed=(), home=None):
     return [dict(ok=False, text=f"GUARD: wrote or deleted outside the job's folders ({len(outside)} "
                                 f"path{'s' if len(outside) != 1 else ''}), e.g. {shown}; check the brief allowed it "
                                 "(allow a folder with --add-dir)")]
+
+
+# ---------------------------------------------------------------- deleting the job's own folders
+#
+# outside_writes() allows everything inside the working directory, so deleting that directory
+# itself (or a folder that holds it) passes it. This check reads any backend's activity log and
+# splits each command line into words the way a shell would: a statement counts when its first
+# word deletes (rm, rmdir, del, rd, Remove-Item, `git worktree remove`), or when Python removes a
+# tree named by a literal path; `powershell -Command`, `bash -c` and `cmd /c` are looked into, and
+# a `cd` earlier on the same line is followed. A path built by a script and a pattern like `dir/*`
+# (it empties a folder, which a job may well be asked to do) are not followed.
+
+_DELETE_WORDS = {"rm", "rmdir", "del", "erase", "rd", "unlink", "remove-item", "ri", "rimraf"}
+_CD_WORDS = {"cd", "chdir", "pushd", "set-location", "sl"}
+_PREFIX_WORDS = {"sudo", "command", "nohup", "time", "xargs", "&"}
+_SHELL_WORDS = {"powershell", "pwsh", "cmd", "bash", "sh", "zsh"}
+_SCRIPT_FLAGS = {"-command", "-c", "/c", "/k", "-lc", "-ic"}
+_RMTREE_ARG = re.compile(r"(?:shutil\.rmtree|os\.removedirs|os\.rmdir)\(\s*r?([\"'])(.+?)\1")
+# Some activity logs put a multi-line script on one line: a word that starts the next command ends
+# the list of things deleted (a PowerShell Verb-Noun, or a common command).
+_NEXT_COMMAND = re.compile(r"^(?:[A-Za-z]+-[A-Za-z]+|git|cd|echo|ls|dir|cat|type|python3?|py|node|npm|rg|grep|"
+                           r"if|foreach|for|while|do|then|mkdir|cp|mv|copy|move|start|exit)$", re.I)
+
+
+def _command_text(text):
+    """The command line of an activity-log entry: as is, or the `command` of a JSON tool input
+    (cut short in the log, the JSON escaping is undone by hand)."""
+    t = text.strip()
+    if not t.startswith("{"):
+        return t
+    try:
+        data = json.loads(t)
+    except ValueError:
+        return t.replace('\\"', '"').replace("\\\\", "\\")
+    if isinstance(data, dict) and isinstance(data.get("command") or data.get("cmd"), str):
+        return data.get("command") or data.get("cmd")
+    return t
+
+
+def _deletions(command, cwd, home, depth=0):
+    """(folder the statement ran in, path it deletes, statement) for each deleting statement of a
+    command line. Paths are as written; `cwd` follows any `cd` before them on the line."""
+    # Python removing a tree named by a literal path, read before the line is cut at `;`
+    found = [(cwd, m.group(2), " ".join(m.group(0).split())[:140]) for m in _RMTREE_ARG.finditer(command)]
+    for seg in _SEGMENT.split(command):
+        try:        # Windows paths keep their separators: a backslash is an escape only before a quote
+            words = shlex.split(re.sub(r"\\(?![\"'])", "/", seg), posix=True)
+        except ValueError:
+            continue
+        while words and words[0].lower() in _PREFIX_WORDS:
+            words = words[1:]
+        if not words:
+            continue
+        head = words[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+        statement = " ".join(seg.split())[:140]
+        if head in _CD_WORDS and len(words) > 1:
+            cwd = _place(words[1], cwd, home) or cwd
+        elif head in _SHELL_WORDS and depth < 2:
+            flag = next((i for i, w in enumerate(words) if w.lower() in _SCRIPT_FLAGS), None)
+            if flag is not None and flag + 1 < len(words):
+                script = words[flag + 1] if flag + 2 == len(words) else " ".join(words[flag + 1:])
+                found += _deletions(script, cwd, home, depth + 1)
+        elif head in _DELETE_WORDS:
+            for w in words[1:]:
+                if _NEXT_COMMAND.match(w):
+                    break
+                if not w.startswith("-"):
+                    found.append((cwd, w, statement))
+        elif head == "git" and "worktree" in words and "remove" in words:
+            found += [(cwd, w, statement) for w in words[words.index("remove") + 1:] if not w.startswith("-")]
+    return found
+
+
+def deleted_own_folders(activity_lines, *, cwd, keep=(), home=None):
+    """A finding when a job's commands deleted its working directory, one of its --add-dir
+    folders, or a folder holding one of them. Works for every backend: it reads the activity log."""
+    home = home or os.path.expanduser("~")
+    folders = [p for p in (_place(f, cwd, home) for f in [cwd, *keep]) if p]
+    hits = {}
+    for line in activity_lines:
+        m = _GUARD_COMMAND.match(line)
+        if not m:
+            continue
+        for where, target, statement in _deletions(_command_text(m.group(1)), cwd, home):
+            place = _place(target, where, home)
+            if place and any(f == place or f.startswith(place.rstrip("/") + "/") for f in folders):
+                hits.setdefault(place, statement)
+    if not hits:
+        return []
+    place, how = next(iter(hits.items()))
+    more = f" and {len(hits) - 1} more" if len(hits) > 1 else ""
+    return [dict(ok=False, text=f"GUARD: deleted its own working folder or one that holds it: {place}{more} "
+                                f"(`{how}`); the job's work there may be gone, so check before trusting its result")]
 
 
 def digest(text, started=None, git=_git):
