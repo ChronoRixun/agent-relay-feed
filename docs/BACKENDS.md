@@ -189,7 +189,9 @@ To use the relay from inside Antigravity rather than as a worker, see [ANTIGRAVI
 
 - Kimi's prompt mode runs without approvals or sandbox enforcement. Its `read` and `write` modes are instructions in
   the brief, not filesystem protection; writes outside the job's folders are flagged afterwards
-  ([CLI](CLI.md#checked-results-and-guard-flags)).
+  ([CLI](CLI.md#checked-results-and-guard-flags)). On Windows each Kimi or Nous worker runs in a job object of its own,
+  so cancelling it, a time-out, or the end of the job also stops everything it started in the background
+  ([INTERNALS](INTERNALS.md#the-detached-runner)).
 - Claude API modes are tool permissions, not an operating-system sandbox; headless shell commands needing approval may
   be denied.
 - In Codex read mode, progress-file writes may be blocked; activity is still logged.

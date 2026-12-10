@@ -33,6 +33,16 @@ sees exactly the environment it would have had. `detach_via_wmi: false` turns th
 runner start inside the job, and the report warns about it. `detach.txt` in the job folder records which way was used.
 On macOS and Linux the runner starts a new session.
 
+The runner starts the worker in a process group of its own, and stops the whole group on cancel, a time-out, the
+spend cap or its own crash. On Windows a process whose parent has exited drops out of the tree that `taskkill /T`
+stops, so a game a worker started with `nohup ... &` from a shell that then ended would survive. Kimi and Nous workers,
+which have no sandbox, therefore run in a Windows job object of their own (`workerjob.py`): the runner starts the worker
+suspended, puts it in the job and only then lets it run, and every process it starts stays in the job. Stopping the
+worker ends the job, and so does the end of the job: whatever the worker left running is stopped, and the activity log
+says `bridge: stopped N processes the worker left running`. The job refuses breakaway (Git Bash asks to break away from
+any job that allows it), so the bridge's own `run` and `bg` from inside a worker start through WMI, as they do from
+inside Claude Code. If Windows refuses the job object, the worker runs as before.
+
 ## How stages and commands are read
 
 The worker-side commands (`phase`, `ask`, `check`, `lease`, `release`) need no write access. The command itself does

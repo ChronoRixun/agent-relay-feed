@@ -49,6 +49,7 @@ import nous
 import leases
 import notify
 import results
+from workerjob import WorkerJob
 from delegate_config import (CONFIG, TRANSIENT, ignored_activity_path, lease_count, lease_options, normalize_path,
                              repetition, shorten_paths, worker_command)
 
@@ -1255,7 +1256,7 @@ def cmd_runner(args):
             state, extra = "failed", [f"runner error: {e!r}"]
         finalize(jd, meta, status, state, rc, extra)
         return
-    proc = stdin = None
+    proc = stdin = worker_job = None
     try:
         prompt_text = read_text(jd / "prompt.md")
         env = with_job_temp(os.environ.copy(), jd, meta)
@@ -1290,8 +1291,21 @@ def cmd_runner(args):
         popen_kw = dict(creationflags=CREATE_NO_WINDOW) if os.name == "nt" else dict(start_new_session=True)
         tail = ActivityTail(meta, jd)
         with open(jd / "events.jsonl", "wb") as ev, open(jd / "stderr.log", "wb") as er:
-            proc = subprocess.Popen(cmd, cwd=meta["cwd"], stdin=stdin, stdout=ev, stderr=er,
-                                    env=env, **popen_kw)
+            if meta["backend"] in UNSANDBOXED:
+                # nothing confines these workers, so on Windows they run in a job object of their own:
+                # whatever they start, even in the background from a shell that has since exited, is
+                # stopped with them (workerjob.py)
+                proc, worker_job = WorkerJob.start(cmd, cwd=meta["cwd"], stdin=stdin, stdout=ev, stderr=er,
+                                                   env=env, **popen_kw)
+            else:
+                proc = subprocess.Popen(cmd, cwd=meta["cwd"], stdin=stdin, stdout=ev, stderr=er,
+                                        env=env, **popen_kw)
+
+            def stop_worker():
+                if worker_job is not None:
+                    worker_job.stop()
+                kill_tree(proc.pid)
+
             status["child_pid"] = proc.pid
             save_json(jd / "status.json", status)
             minder = Minder(jd, meta)
@@ -1308,7 +1322,7 @@ def cmd_runner(args):
                     status["session_id"] = tail.session
                     save_json(jd / "status.json", status)
                 if cancel_requested(jd):
-                    kill_tree(proc.pid)
+                    stop_worker()
                     rc, state = wait_bounded(proc), "cancelled"
                     break
                 if tail.wanted:
@@ -1316,16 +1330,23 @@ def cmd_runner(args):
                 if meter is not None and time.time() >= next_spend:
                     next_spend = time.time() + NOUS_SPEND_CHECK_S
                     if nous_spend(meta, status, jd, meter) > (meta.get("max_usd") or float("inf")):
-                        kill_tree(proc.pid)
+                        stop_worker()
                         rc, state = wait_bounded(proc), "failed"
                         extra.append(f"stopped at the ${meta['max_usd']:g} spend cap (Nous Portal); "
                                      "raise it with --max-usd if the job needs more")
                         break
                 if minder.tick(waiting=bool(open_question(jd) or tail.wanted)) == "timeout":
-                    kill_tree(proc.pid)
+                    stop_worker()
                     rc, state = wait_bounded(proc), "timeout"
                     break
         tail.pump()
+        if worker_job is not None:
+            left_running = worker_job.active()
+            worker_job.close()          # the job is over: anything the worker left running ends with it
+            if left_running:
+                with open(meta["activity_file"], "a", encoding="utf-8") as log:
+                    log.write(f"{time.strftime('%H:%M:%S')}  bridge: stopped {left_running} "
+                              f"process{'es' if left_running != 1 else ''} the worker left running\n")
         if stdin is not subprocess.DEVNULL:
             stdin.close()
     except Exception as e:  # always leave a final status behind
@@ -1334,11 +1355,15 @@ def cmd_runner(args):
         # process object proves it is still this runner's own child, not a reused process id.
         if proc is not None and proc.poll() is None:
             try:
+                if worker_job is not None:
+                    worker_job.stop()
                 kill_tree(proc.pid)
                 wait_bounded(proc)
                 extra.append("the worker was stopped with its runner")
             except Exception as stop_error:
                 extra.append(f"the worker could not be stopped ({stop_error!r}); process {proc.pid} may still run")
+        if worker_job is not None:
+            worker_job.close()
         if hasattr(stdin, "close"):
             stdin.close()
     finalize(jd, meta, status, state, rc, extra)
