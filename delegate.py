@@ -467,18 +467,55 @@ def cmdline_units(cmd):
     return len(subprocess.list2cmdline(cmd).encode("utf-16-le")) // 2 + 1
 
 
+def _store_codex():
+    """codex.exe inside the Codex desktop app from the Microsoft Store, which the Store keeps current,
+    or None. Its folder cannot be searched, so Windows is asked where the app is installed."""
+    if os.name != "nt":
+        return None
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation"],
+                             capture_output=True, text=True, timeout=20,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in out.splitlines():
+        exe = Path(line.strip()) / "app" / "resources" / "codex.exe" if line.strip() else None
+        if exe and exe.exists():
+            return str(exe)
+    return None
+
+
+def codex_version(exe):
+    """(major, minor, patch) from `codex --version`, or () if it cannot be read."""
+    try:
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=20,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", out or "")
+    return tuple(int(n) for n in m.groups()) if m else ()
+
+
+_codex_found = {}
+
+
 def find_codex():
+    """The Codex CLI to run: DELEGATE_CODEX, else the newest of every copy on this machine (the
+    desktop app's own, older copies it left in LOCALAPPDATA, `codex` on PATH). The app stops
+    updating copies it left behind, and new models need a current CLI."""
     env = os.environ.get("DELEGATE_CODEX")
     if env and Path(env).exists():
         return env
+    if "exe" in _codex_found and Path(_codex_found["exe"]).exists():
+        return _codex_found["exe"]
     local = os.environ.get("LOCALAPPDATA", str(HOME / "AppData" / "Local"))
     cands = glob.glob(os.path.join(local, "OpenAI", "Codex", "bin", "*", "codex.exe"))
-    if cands:
-        return max(cands, key=os.path.getmtime)
-    found = shutil.which("codex")
-    if found:
-        return found
-    raise RuntimeError("codex CLI not found (set DELEGATE_CODEX to codex.exe)")
+    cands += [p for p in (_store_codex(), shutil.which("codex")) if p]
+    cands = list(dict.fromkeys(c for c in cands if Path(c).exists()))
+    if not cands:
+        raise RuntimeError("codex CLI not found (set DELEGATE_CODEX to codex.exe)")
+    _codex_found["exe"] = max(cands, key=lambda c: (codex_version(c), os.path.getmtime(c)))
+    return _codex_found["exe"]
 
 
 def find_kimi():

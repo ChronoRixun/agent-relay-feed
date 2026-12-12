@@ -12,8 +12,11 @@ each backend's CLI was found. You only need the backends you use.
 
 ## Codex
 
-Install the [Codex CLI](https://developers.openai.com/codex/cli) and sign in. Codex is discovered from the Windows
-desktop install or `codex` on PATH; set `DELEGATE_CODEX` to the executable path to override discovery. Sandbox support
+Install the [Codex CLI](https://developers.openai.com/codex/cli) and sign in. The bridge looks at every copy it can
+find (the Codex desktop app's own, including the Microsoft Store app's, older copies left in
+`%LOCALAPPDATA%/OpenAI/Codex/bin`, and `codex` on PATH) and runs the one with the newest `codex --version`: new models
+need a current CLI, and an older copy can refuse a model the app offers. Set `DELEGATE_CODEX` to the executable path to
+choose one yourself. Sandbox support
 depends on your platform and CLI version; see [Codex security](https://developers.openai.com/codex/security).
 
 Codex relay jobs do not inherit your Codex tools: every MCP server and plugin in your Codex config
