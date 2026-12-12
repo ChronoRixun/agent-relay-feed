@@ -203,7 +203,7 @@ To use the relay from inside Antigravity rather than as a worker, see [ANTIGRAVI
 
 ## The relay agents
 
-All forty relay variants come from one template:
+All forty-two relay variants come from one template:
 
 | Agent tool name | Delegate profile | Effort |
 |---|---|---|
@@ -218,6 +218,8 @@ All forty relay variants come from one template:
 | `gpt-sol62-xhigh` | `gpt-sol62-xhigh` | xhigh |
 | `gpt-astra62-med` | `gpt-astra62-med` | medium |
 | `gpt-astra62-high` | `gpt-astra62-high` | high |
+| `gpt-astra63-med` | `gpt-astra63-med` | medium |
+| `gpt-astra63-high` | `gpt-astra63-high` | high |
 | `gpt-luna-med` | `gpt-luna-med` | medium |
 | `gpt-luna-high` | `gpt-luna-high` | high |
 | `kimi-k28` | `kimi-k28` | max |
