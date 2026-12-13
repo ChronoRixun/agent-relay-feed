@@ -70,7 +70,9 @@ def read_key(config):
     return key
 
 
-def config_toml():
+def config_toml(hook_command=None):
+    """The Kimi config of a Nous job. `hook_command` runs before each tool call and may refuse it (the bridge's
+    pre-run guard, preguard.py)."""
     lines = ['# Written by agent-relay-feed (nous.py) for Nous Portal jobs. Rewritten before every job:',
              '# edits here are lost. The API key is read from the NOUS_API_KEY environment variable.',
              f'default_model = "{next(iter(MODELS))}"', 'default_permission_mode = "yolo"', '',
@@ -82,15 +84,18 @@ def config_toml():
             lines += ['support_efforts = [ ' + ", ".join(f'"{e}"' for e in m["efforts"]) + ' ]',
                       f'default_effort = "{m["efforts"][min(1, len(m["efforts"]) - 1)]}"']
         lines.append('')
+    if hook_command:
+        quoted = f"'{hook_command}'" if "'" not in hook_command and "\n" not in hook_command else json.dumps(hook_command)
+        lines += ['[[hooks]]', 'event = "PreToolUse"', f'command = {quoted}', 'timeout = 30', '']
     return "\n".join(lines)
 
 
-def prepare_home(folder):
+def prepare_home(folder, hook_command=None):
     """Create a job's Kimi home and (re)write its config. Each job (and its follow-ups) has its own
     home, so every session recorded there is that job's and its spend can be counted exactly."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "config.toml").write_text(config_toml(), encoding="utf-8")
+    (folder / "config.toml").write_text(config_toml(hook_command), encoding="utf-8")
     return folder
 
 

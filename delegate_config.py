@@ -26,7 +26,7 @@ DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 detach_via_wmi=True,
                 # After a job, flag commands that usually need the owner's say-so (see results.guard).
                 # Extra rules: [{"pattern": "<regex>", "text": "<what it means>"}].
-                guard_enabled=True, guard_patterns=[],
+                guard_enabled=True, guard_block=True, guard_patterns=[],
                 # Compiler programs: `board` and `slots` warn when one runs while nobody holds the
                 # `build` resource (only when a resource of that name is configured).
                 compiler_processes=["cc1plus", "cl", "ninja", "make", "msbuild"],
@@ -111,7 +111,7 @@ def _valid(key, value):
                                               for k, v in value.items())
     if key == "detach_via_wmi":
         return type(value) is bool
-    if key == "guard_enabled":
+    if key in ("guard_enabled", "guard_block"):
         return type(value) is bool
     if key == "compiler_processes":
         return _strings(value)

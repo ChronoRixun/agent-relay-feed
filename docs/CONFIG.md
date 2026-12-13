@@ -75,6 +75,7 @@ See [FEED](FEED.md#alerts).
 | `auto_resume` | `1` | How many times a job that died of a connection error is resumed automatically; `0` = never. |
 | `guard_enabled` | `true` | Flag installs, publishing commands and read-only violations when a job ends. |
 | `guard_patterns` | `[]` | Extra guard rules: `[{"pattern": "<regex>", "text": "<what it means>"}]`. |
+| `guard_block` | `true` | Refuse a Nous worker's tool call before it runs when the guard checks would flag it (writes outside the job, `~/.claude`, deleting its own folder); see [CLI](CLI.md#checked-results-and-guard-flags). |
 | `guard_allow_dirs` | `[]` | Folders every unsandboxed (Kimi or Nous) job may write besides its own, without a flag. |
 | `detach_via_wmi` | `true` | Windows: start runners through WMI when the caller's job object refuses breakaway; see [INTERNALS](INTERNALS.md#the-detached-runner). |
 

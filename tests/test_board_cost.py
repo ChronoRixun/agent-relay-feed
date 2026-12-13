@@ -227,6 +227,115 @@ class CodexRunOptionTests(unittest.TestCase):
         self.assertIn("STARTED", self.run_job())
 
 
+class OwnerTests(unittest.TestCase):
+    """Two supervisors on one board: each wait --any reports only its own jobs."""
+
+    def setUp(self):
+        self._td = temporary_directory()
+        self.td = Path(self._td.__enter__())
+        self.addCleanup(self._td.__exit__, None, None, None)
+        import native_agents
+        for p in (patch.multiple(D, JOBS_ROOT=self.td / "jobs", DELEGATE_ROOT=self.td, AGENTS_ROOT=self.td / "agents",
+                                 runner_alive=lambda st: True, WAIT_ANY_POLL_S=0.05),
+                  patch.object(native_agents, "NativeAgents", lambda **kw: SimpleNamespace(scan=lambda: []))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def job(self, name, owner=None, **status):
+        jd, meta = make_job(self.td, name, **status)
+        if owner:
+            meta["owner"] = owner
+        (jd / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        (jd / "journal.jsonl").write_text("", encoding="utf-8")
+        return jd
+
+    def wait(self, owner=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            D.wait_any(0.2, owner=owner)
+        return out.getvalue()
+
+    def test_each_supervisor_gets_only_its_own_news(self):
+        self.job("job-show", owner="show", state="done")
+        self.job("job-legends", owner="legends", state="done")
+        self.job("job-plain", state="done")
+        asking = self.job("job-ask", owner="legends")
+        D.journal(asking, "asked", "Ship it?")
+        legends = self.wait("legends")
+        self.assertIn("OUTCOME: job-legends done", legends)
+        self.assertIn("QUESTION: job-ask", legends)
+        self.assertNotIn("job-show", legends)
+        self.assertNotIn("job-plain", legends)
+        self.assertIn("wait --any --owner legends", legends)
+        plain = self.wait()
+        self.assertIn("OUTCOME: job-plain done", plain)
+        self.assertNotIn("job-show", plain)
+        self.assertNotIn("job-ask", plain)
+        self.assertIn("OUTCOME: job-show done", self.wait("show"))
+        self.assertNotIn("OUTCOME", self.wait("show"))           # once each
+
+    def test_run_records_the_owner_and_follow_ups_keep_it(self):
+        (self.td / "brief.md").write_text("Do it.", encoding="utf-8")
+        args = dict(profile="nous-deepseek-flash", prompt_file=str(self.td / "brief.md"), cwd=str(self.td), name=None,
+                    mode="write", preamble=[], effort=None, add_dir=[], agy_mode=None, resume=None, after=None,
+                    after_ok=False, wait=0, max_minutes=5, approved=None, max_usd=None, mcp=None,
+                    ignore_quiet=False, owner="legends")
+        with patch.multiple(D, spawn_runner=lambda jd, meta: None, wait_for=lambda jd, wait: None), \
+                patch.object(D.nous, "read_key", lambda cfg: "k"), contextlib.redirect_stdout(io.StringIO()):
+            D.cmd_run(SimpleNamespace(**args))
+            first = sorted((self.td / "jobs").iterdir())[-1]
+            self.assertEqual(json.loads((first / "meta.json").read_text(encoding="utf-8"))["owner"], "legends")
+            (first / "status.json").write_text(json.dumps(dict(state="done", session_id="s", finished=1)),
+                                               encoding="utf-8")
+            time.sleep(1.1)
+            D.cmd_run(SimpleNamespace(**dict(args, owner=None, resume=first.name)))
+            second = sorted((self.td / "jobs").iterdir())[-1]
+            self.assertEqual(json.loads((second / "meta.json").read_text(encoding="utf-8"))["owner"], "legends")
+            with self.assertRaises(SystemExit):
+                D.cmd_run(SimpleNamespace(**dict(args, owner="two words")))
+
+
+class PartialHoldTests(unittest.TestCase):
+    def test_a_session_holding_part_of_a_quiet_resource_is_told(self):
+        resources = dict(build=dict(slots=2, quiet=True), desktop=dict(slots=1), game=dict(slots=4, quiet=True))
+        with patch.dict(D.CONFIG, resources=resources):
+            self.assertIn("you hold 1 of 2 build slots", D.partial_hold_note("build", 1, is_job=False))
+            self.assertIsNone(D.partial_hold_note("build", 2, is_job=False))
+            self.assertIsNone(D.partial_hold_note("build", 1, is_job=True))      # workers lease to use the slot
+            self.assertIsNone(D.partial_hold_note("desktop", 1, is_job=False))
+
+
+class CleanTempTests(unittest.TestCase):
+    def test_a_finished_jobs_temp_goes_and_what_a_link_points_to_stays(self):
+        with temporary_directory() as td, patch.multiple(D, JOBS_ROOT=Path(td) / "jobs", DELEGATE_ROOT=Path(td)):
+            jd, _ = make_job(td, "job-t", state="done")
+            (jd / "tmp" / "deep").mkdir(parents=True)
+            (jd / "tmp" / "deep" / "big.bin").write_bytes(b"x" * 4096)
+            keep = Path(td) / "precious"
+            keep.mkdir()
+            (keep / "file.txt").write_text("keep me", encoding="utf-8")
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(keep), str(jd / "tmp" / "link"))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                D.cmd_clean_tmp(SimpleNamespace(job="job-t", finished=False))
+            self.assertIn("CLEANED job-t: 1 file", out.getvalue())
+            self.assertFalse((jd / "tmp").exists())
+            self.assertEqual((keep / "file.txt").read_text(encoding="utf-8"), "keep me")
+            running, _ = make_job(td, "job-r")
+            (running / "tmp").mkdir()
+            (running / "tmp" / "x").write_text("x", encoding="utf-8")
+            with patch.object(D, "runner_alive", lambda st: True):
+                with self.assertRaises(ValueError):
+                    D.clean_temp(running)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    D.cmd_clean_tmp(SimpleNamespace(job=None, finished=True))
+            self.assertTrue((running / "tmp" / "x").exists())        # still running: left alone
+            self.assertIn("Removed 0 files", out.getvalue())
+
+
 class KimiQuestionTests(unittest.TestCase):
     def test_the_question_is_read_from_the_calls_own_command(self):
         with temporary_directory() as td, patch.multiple(D, JOBS_ROOT=Path(td) / "jobs", DELEGATE_ROOT=Path(td)), \

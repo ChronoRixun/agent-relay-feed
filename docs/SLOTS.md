@@ -44,6 +44,19 @@ python delegate.py release --job <job_id> build     # take a slot back by hand
 refused and is still asking (`build 1/1: job-a (35m, running tests) | 2 WAITING: job-b (12m), reviewer (3m)`), so a
 long holder, and what it is doing with the slot, is easy to spot.
 
+From a script, `lease` waits up to `--wait` seconds and then prints `GRANTED` or `NOT YET`; it exits 0 either way, so
+check the text. To run one step after another without polling for processes:
+
+```sh
+until python delegate.py lease --as nightly game --wait 600 | grep -q '^GRANTED'; do :; done
+./run-the-measurement.sh
+python delegate.py release --as nightly game
+```
+
+A session that takes some but not all slots of a resource a quiet window covers is told that others can still use
+it (`NOTE: you hold 1 of 2 build slots ...`): holding one build slot does not keep builds off the machine. For a
+measurement, take a quiet window.
+
 Inside a job, `lease` and `release` always act for that job (its runner sets `DELEGATE_JOB`), even when given
 `--as <name>`, so a worker finds a slot its runner already took for it instead of queueing behind itself.
 

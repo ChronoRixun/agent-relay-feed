@@ -355,13 +355,15 @@ def _place(path, cwd, home):
     return ((drive.group(0) if drive else "") + p).casefold() if drive or os.name == "nt" else p
 
 
-def outside_writes(events, *, cwd, allowed=(), home=None):
+def outside_writes(events, *, cwd, allowed=(), home=None, cwd_writable=True):
     """Findings for an unsandboxed worker's writes and deletes outside what its job may change.
     `events` are the lines of its event stream (assistant messages with tool calls); `allowed`
-    are extra folders (--add-dir and the job's own delegate folders)."""
+    are extra folders (--add-dir and the job's own delegate folders). With `cwd_writable=False`
+    (a read-only job) the working directory itself is not a place it may write either."""
     home = home or os.path.expanduser("~")
     roots = [r for r in (_place(a, cwd, home) for a in [*allowed, tempfile.gettempdir()]) if r]
-    roots.append(_place(cwd, cwd, home))
+    if cwd_writable:
+        roots.append(_place(cwd, cwd, home))
     inside = lambda p, where: any(p == r or p.startswith(r.rstrip("/") + "/") for r in where)
     outside = {}
     for line in events:

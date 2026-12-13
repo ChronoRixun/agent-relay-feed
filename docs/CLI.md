@@ -97,6 +97,13 @@ a single background `wait --any` as its only wake-up.
 While an agent is waiting on one job in the foreground with `wait <job_id>`, that outcome is its to read: `wait --any`
 does not also report it, unless that agent stops coming back for 90 seconds.
 
+When more than one session supervises jobs on the same machine, each names itself: `run ... --owner <name>` marks a
+job as that session's, and `wait --any --owner <name>` reports only those jobs' outcomes and questions. A plain
+`wait --any` reports only jobs that have no owner, so no session takes another's news. `DELEGATE_OWNER` sets the name
+for both commands when the flag is not given, and a follow-up with `--resume` keeps its first job's owner. `board`
+shows the owner beside each running job (`(for <name>)`). Claude Code subagents are not tied to an owner and are
+reported as before.
+
 ## Queues and automatic resume
 
 ```sh
@@ -207,6 +214,22 @@ job's activity log the way a shell splits a command: a statement whose first wor
 `Remove-Item`, `git worktree remove`), Python's `shutil.rmtree` with a literal path, the scripts given to
 `powershell -Command`, `bash -c` and `cmd /c`, and `.` and `..` after a `cd` on the same line. Emptying a folder
 (`dir/*`) and paths a script builds are not flagged.
+
+**Stopped before they run (Nous jobs).** A Nous job's Kimi CLI asks the bridge before each tool call (a `PreToolUse`
+hook, `preguard.py`, in the job's own Kimi home). A call the two checks above would flag is refused instead: a write,
+move or delete outside the job's folders, anything under `~/.claude` or `~/.kimi*`, and deleting the job's own
+working folder; in a `read` job, file tools may not write in the working directory either. The worker is told why
+(`BLOCKED by the relay bridge before it ran: it would write or delete d:/other/main.c, outside the job's working
+folder ...`) and to report or ask rather than find another way. The report lists it as
+`GUARD: refused 1 tool call before it ran (nothing was changed by it), e.g. ...`. It sees what the checks above see:
+paths a script builds are not, so the after-the-fact check stays. If the guard itself fails, the call runs.
+`guard_block: false` turns it off. Kimi jobs on your own Kimi account do not get it, because that would mean changing
+your Kimi settings.
+
+**A job's temp folder.** A job's own temp folder stays after it ends, and the report says how much is in it
+(`TEMP LEFT: ...`). `python delegate.py clean-tmp <job_id>` deletes it once the job has finished, and
+`clean-tmp --finished` does so for every finished job. Links inside it (junctions, symbolic links) are removed without
+touching what they point to.
 
 ## Long commands: `bg`
 

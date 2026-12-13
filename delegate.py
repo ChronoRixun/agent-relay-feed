@@ -293,6 +293,50 @@ def write_roots(jd, meta):
     return [str(r) for r in roots if r]
 
 
+def drop_refused_calls(jd, events):
+    """(event lines without the tool calls the pre-run guard refused, a finding naming those refusals): a refused
+    call changed nothing, so it is reported as refused rather than as a write outside the job."""
+    import preguard
+    refused = []
+    for line in read_text(jd / preguard.BLOCKED_LOG).splitlines():
+        try:
+            refused.append(json.loads(line))
+        except ValueError:
+            pass
+    if not refused:
+        return events, []
+    ids = {r.get("id") for r in refused if r.get("id")}
+    kept = []
+    for line in events:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            kept.append(line)
+            continue
+        if isinstance(event, dict) and event.get("tool_calls") and ids:
+            event = dict(event, tool_calls=[c for c in event["tool_calls"] if not (isinstance(c, dict) and c.get("id") in ids)])
+            line = json.dumps(event)
+        kept.append(line)
+    first = one_line(str(refused[0].get("reason") or "").removeprefix("BLOCKED by the relay bridge before it ran: ")
+                     .split(". This job may not")[0], 220)
+    n = len(refused)
+    return kept, [dict(ok=False, text=f"GUARD: refused {n} tool call{'s' if n != 1 else ''} before {'they' if n != 1 else 'it'} "
+                                      f"ran (nothing was changed by {'them' if n != 1 else 'it'}), e.g. {first}; the worker "
+                                      "tried something its job may not do")]
+
+
+def pre_run_guard(jd, meta):
+    """The command a Nous worker's Kimi CLI runs before each tool call (preguard.py), with the job's rules written
+    beside it; None when guards or blocking are off."""
+    if not (CONFIG["guard_enabled"] and CONFIG["guard_block"]):
+        return None
+    import preguard
+    save_json(jd / preguard.POLICY, dict(cwd=meta.get("cwd") or ".", allowed=write_roots(jd, meta),
+                                        keep=meta.get("add_dirs") or [], mode=meta.get("mode"), home=str(HOME)))
+    script = Path(__file__).resolve().with_name("preguard.py")
+    return " ".join(f'"{part}"' for part in (sys.executable, script, jd))
+
+
 TEMP_DIR = "tmp"
 
 
@@ -319,7 +363,10 @@ def with_job_temp(env, jd, meta):
 def temp_left(jd):
     """(files, bytes) a worker left in its temp folder; (0, 0) when it is empty or missing."""
     files = size = 0
-    for root, _dirs, names in os.walk(Path(jd) / TEMP_DIR):
+    for root, dirs, names in os.walk(Path(jd) / TEMP_DIR):
+        # a junction or link inside is not the job's: os.walk would follow a junction on Windows
+        dirs[:] = [d for d in dirs if not (os.path.islink(os.path.join(root, d))
+                                           or getattr(os.path, "isjunction", lambda _p: False)(os.path.join(root, d)))]
         for name in names:
             files += 1
             try:
@@ -327,6 +374,48 @@ def temp_left(jd):
             except OSError:
                 pass
     return files, size
+
+
+def clean_temp(jd):
+    """Delete a finished job's own temp folder. Returns (files, bytes) removed; ValueError when the job is still
+    running or the folder is not a plain folder inside the job. Links inside it (junctions, symbolic links) are
+    removed without touching what they point to."""
+    import shutil
+    if effective_status(jd).get("state") not in TERMINAL:
+        raise ValueError(f"{jd.name} has not finished; its worker may still use its temp folder")
+    folder = Path(jd) / TEMP_DIR
+    if not folder.exists() and not folder.is_symlink():
+        return 0, 0
+    if folder.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(folder)) or not folder.is_dir():
+        raise ValueError(f"{folder} is not a plain folder; not deleting it")
+    if folder.resolve().parent != Path(jd).resolve():
+        raise ValueError(f"{folder} is not inside {jd}; not deleting it")
+    files, size = temp_left(jd)
+    shutil.rmtree(folder)       # Python 3.8+ removes a junction inside without following it
+    return files, size
+
+
+def cmd_clean_tmp(args):
+    targets = []
+    if args.finished:
+        targets = [jd for jd in sorted(p for p in JOBS_ROOT.iterdir() if p.is_dir())
+                   if (jd / TEMP_DIR).exists() and effective_status(jd).get("state") in TERMINAL] if JOBS_ROOT.is_dir() else []
+    elif args.job:
+        targets = [job_dir(args.job)]
+    else:
+        sys.exit("error: give a job id, or --finished for every finished job")
+    total_files = total_size = 0
+    for jd in targets:
+        try:
+            files, size = clean_temp(jd)
+        except (ValueError, OSError) as e:
+            out(f"SKIPPED {jd.name}: {e}")
+            continue
+        total_files, total_size = total_files + files, total_size + size
+        if files or not args.finished:
+            out(f"CLEANED {jd.name}: {files} file{'s' if files != 1 else ''} ({size / 1048576:.1f} MB)")
+    if args.finished:
+        out(f"Removed {total_files} files ({total_size / 1048576:.1f} MB) from finished jobs' temp folders.")
 
 
 def job_title(meta, job_id):
@@ -1086,8 +1175,9 @@ def finalize(jd, meta, status, state, rc, extra_errors=()):
         if meta.get("backend") in UNSANDBOXED:
             # nothing confines these workers, so what they wrote or deleted is read back from their tool calls
             try:
-                guarded += results.outside_writes(read_text(jd / "events.jsonl").splitlines(), cwd=meta.get("cwd") or ".",
-                                                  allowed=write_roots(jd, meta))
+                events, refused = drop_refused_calls(jd, read_text(jd / "events.jsonl").splitlines())
+                guarded += refused
+                guarded += results.outside_writes(events, cwd=meta.get("cwd") or ".", allowed=write_roots(jd, meta))
             except Exception as e:
                 guarded.append(dict(ok=False, text=f"GUARD: could not read back what this job wrote ({e!r})"))
         checked["findings"] = list(checked["findings"]) + guarded
@@ -1342,7 +1432,7 @@ def cmd_runner(args):
         else:
             cmd = build_kimi_cmd(meta, jd, prompt_text)
             if meta.get("provider") == "nous":
-                env["KIMI_CODE_HOME"] = str(nous.prepare_home(meta["kimi_home"]))
+                env["KIMI_CODE_HOME"] = str(nous.prepare_home(meta["kimi_home"], pre_run_guard(jd, meta)))
                 env[nous.KEY_ENV] = nous.read_key(CONFIG)       # for the CLI process only
                 if meta["effort"] in nous.MODELS.get(meta["model"], {}).get("efforts", []):
                     env["KIMI_MODEL_THINKING_EFFORT"] = meta["effort"]
@@ -1518,7 +1608,9 @@ def report(jd):
     out(f"REPORT FILE: {agent_paths(meta.get('profile', ''), jd.name)['report']}")
     files, size = temp_left(jd)
     if files:
-        out(f"TEMP LEFT: {files} file{'s' if files != 1 else ''} ({size / 1048576:.1f} MB) in {jd / TEMP_DIR}")
+        out(f"TEMP LEFT: {files} file{'s' if files != 1 else ''} ({size / 1048576:.1f} MB) in {jd / TEMP_DIR}"
+            + (f" (delete it with: python \"{Path(__file__).as_posix()}\" clean-tmp {jd.name})"
+               if effective_status(jd).get("state") in TERMINAL else ""))
     checked = load_json(jd / "result.json")
     if checked is not None and not (meta.get("backend") == "shell" and checked.get("data") is None):
         for line in results.summary_lines(checked):
@@ -1683,6 +1775,11 @@ def cmd_run(args):
             mcp = list(pmeta.get("mcp") or [])
         pmeta_for_resume = pmeta
 
+    owner = (getattr(args, "owner", None) or os.environ.get("DELEGATE_OWNER") or "").strip()
+    if not owner and pmeta_for_resume:
+        owner = job_owner(pmeta_for_resume) or ""      # a follow-up reports where the first job did
+    if owner and not re.fullmatch(r"[\w.-]{1,64}", owner):
+        sys.exit("error: --owner takes a short name: letters, digits, '.', '_' and '-'")
     after = [d.strip() for part in (getattr(args, "after", None) or []) for d in part.split(",") if d.strip()]
     try:
         after = [resolve_ref(d) for d in after]
@@ -1699,9 +1796,12 @@ def cmd_run(args):
                           extra=dict(cli_version=cli_version) if prof["backend"] == "claude-api"
                           else dict(agy_mode=args.agy_mode) if getattr(args, "agy_mode", None)
                           else dict(mcp=mcp) if mcp else None)
-    if prof["backend"] == "codex":
-        meta.update(started_by=os.environ.get("DELEGATE_JOB") or None,
-                    ignore_quiet=bool(getattr(args, "ignore_quiet", False)))
+    if owner or prof["backend"] == "codex":
+        if owner:
+            meta["owner"] = owner
+        if prof["backend"] == "codex":
+            meta.update(started_by=os.environ.get("DELEGATE_JOB") or None,
+                        ignore_quiet=bool(getattr(args, "ignore_quiet", False)))
         save_json(jd / "meta.json", meta)
     quiet = quiet_blocks(meta)
     if after or quiet:
@@ -2073,7 +2173,8 @@ def auto_resume(jd, meta, status, errors):
                                add_dirs=meta.get("add_dirs") or [], resume_job=jd.name, resume_session=status["session_id"],
                                max_minutes=meta.get("max_minutes", DEFAULT_MAX_MINUTES),
                                name=job_title(meta, jd.name), auto_resumes=meta.get("auto_resumes", 0) + 1,
-                               resume_meta=meta, extra=dict(mcp=meta["mcp"]) if meta.get("mcp") else None)
+                               resume_meta=meta,
+                               extra={k: meta[k] for k in ("mcp", "owner") if meta.get(k)} or None)
     spawn_runner(new, new_meta)
     journal(jd, "resumed", new.name)
     return new.name
@@ -2125,11 +2226,19 @@ def mark_native_seen(records):
             save_json(path, seen)
 
 
-def wait_any(wait_s):
+def job_owner(meta):
+    """The supervisor a job reports to (`run --owner`), or None for a job any `wait --any` may report."""
+    owner = (meta or {}).get("owner")
+    return owner if isinstance(owner, str) and owner else None
+
+
+def wait_any(wait_s, owner=None):
     """Return when any job has news nobody has been shown yet: an outcome (done, failed, timeout,
     cancelled, lost), a question from a worker, or a Claude Code subagent that died of a
     connection error; or when nothing is left running. One background call of this is the
-    caller's only wake-up: each piece of news is reported exactly once."""
+    caller's only wake-up: each piece of news is reported exactly once.
+    With `owner`, only that supervisor's jobs (`run --owner`) count; without it, only jobs that have
+    no owner. So two supervisors never take each other's news. Claude Code subagents count for both."""
     deadline = time.time() + wait_s
     watched = set()
     reader, natives, died, next_scan = None, [], [], 0
@@ -2156,6 +2265,8 @@ def wait_any(wait_s):
                 natives, died = [], []
         for jd in _recent_job_dirs():
             if (jd / "seen.flag").exists():
+                continue
+            if job_owner(load_json(jd / "meta.json", {}) or {}) != owner:
                 continue
             if effective_status(jd).get("state") in TERMINAL:
                 # jobs from before the journal existed are history, not news
@@ -2204,14 +2315,15 @@ def wait_any(wait_s):
         names = ([jd.name for jd in sorted(running)] + [r["id"] for r in natives]
                  + [f"{jd.name} (ended; the agent that waited on it is reading the result)" for jd in sorted(collecting)])
         out(f"STILL RUNNING: {len(names)} ({', '.join(names)})")
-        out(f"NEXT: python \"{Path(__file__).as_posix()}\" wait --any --wait 43200   (one background call)")
+        mine = f" --owner {owner}" if owner else ""
+        out(f"NEXT: python \"{Path(__file__).as_posix()}\" wait --any{mine} --wait 43200   (one background call)")
     else:
         out("NOTHING RUNNING")
 
 
 def cmd_wait(args):
     if getattr(args, "any", False):
-        wait_any(args.wait)
+        wait_any(args.wait, owner=getattr(args, "owner", None) or os.environ.get("DELEGATE_OWNER") or None)
     elif not args.job:
         sys.exit("error: give a job id, or --any to wait for whichever job ends first")
     else:
@@ -2471,6 +2583,9 @@ def cmd_lease(args):
             else:
                 out(f"GRANTED: {resource} slots {', '.join(str(n) for n in got['slots'])}."
                     + (f" Use: {', '.join(values)}" if values else "") + " Release them as soon as you are done.")
+            note = partial_hold_note(resource, len(got["slots"]), is_job)
+            if note:
+                out(note)
             return
         reason = got["reason"]
         if got.get("unknown") or time.time() - since >= wait_s:
@@ -2478,6 +2593,19 @@ def cmd_lease(args):
         time.sleep(min(ASK_POLL_S, max(0.05, wait_s)))
     out(f"NOT YET: {reason}. Do not use {resource} now. Do work that does not need it, then run the same "
         "lease command again.")
+
+
+def partial_hold_note(resource, held, is_job):
+    """A note for a session (not a worker) that took only some slots of a resource a quiet window covers: once a
+    measurement was spoiled because a session held one of two build slots "to keep builds off", and a job built in
+    the other. Workers lease slots to use them, so they are not told."""
+    spec = CONFIG["resources"].get(resource) or {}
+    total = int(spec.get("slots", 1))
+    if is_job or not spec.get("quiet") or held >= total:
+        return None
+    return (f"NOTE: you hold {held} of {total} {resource} slots, so others can still use {resource} meanwhile. "
+            f"To keep the machine still for a measurement, take a quiet window instead: lease --as <name> quiet "
+            f"--max-minutes M")
 
 
 def lease_quiet(args, holder, is_job, wait_s):
@@ -2922,7 +3050,9 @@ def cmd_board(args):
         except OSError:
             touched = started
         quiet = now - max(touched, _newest_write(meta.get("cwd")))
-        line = (f"  {jd.name}  \"{one_line(job_title(meta, jd.name), 60)}\"  {meta.get('label', '?')}  {fmt_secs(now - started)}  "
+        owner = job_owner(meta)
+        line = (f"  {jd.name}  \"{one_line(job_title(meta, jd.name), 60)}\"  {meta.get('label', '?')}"
+                f"{f' (for {owner})' if owner else ''}  {fmt_secs(now - started)}  "
                 f"{_phase_text(info['phase'], info['phase_since'], now)}  last activity {fmt_secs(quiet)} ago")
         if not info["phase"]:
             line += f"  | {one_line(last_line(meta.get('activity_file', '')), 90)}"
@@ -3521,6 +3651,8 @@ def main():
     r.add_argument("--mcp", action="append", metavar="SERVER",
                    help="Codex profiles: also switch on this MCP server from your Codex config for this job "
                         "(repeatable); only servers listed in the config key codex_mcp_on_request")
+    r.add_argument("--owner", help="the supervisor this job reports to: only `wait --any --owner <name>` reports it "
+                                   "(default: $DELEGATE_OWNER)")
     r.add_argument("--ignore-quiet", action="store_true",
                    help="Codex profiles: start now even while a quiet window is held (new Codex jobs otherwise "
                         "wait for it to end)")
@@ -3539,6 +3671,8 @@ def main():
     w.add_argument("job", nargs="?")
     w.add_argument("--any", action="store_true",
                    help="return when any job ends; each outcome is reported exactly once")
+    w.add_argument("--owner", help="with --any: only the jobs started with this --owner (default: $DELEGATE_OWNER; "
+                                   "without one, only jobs that have no owner)")
     w.add_argument("--wait", type=int, default=DEFAULT_WAIT_S)
     w.set_defaults(fn=cmd_wait)
 
@@ -3629,6 +3763,10 @@ def main():
     sv.set_defaults(fn=cmd_save)
 
     sub.add_parser("slots", help="show shared resources and who holds them").set_defaults(fn=cmd_slots)
+    ct = sub.add_parser("clean-tmp", help="delete a finished job's own temp folder (or every finished job's)")
+    ct.add_argument("job", nargs="?")
+    ct.add_argument("--finished", action="store_true", help="every finished job's temp folder")
+    ct.set_defaults(fn=cmd_clean_tmp)
     rv = sub.add_parser("reviewed", help="mark a finished job as reviewed, so it no longer counts as needing a look")
     rv.add_argument("job")
     rv.add_argument("--undo", action="store_true")
