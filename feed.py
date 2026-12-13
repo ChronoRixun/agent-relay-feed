@@ -507,10 +507,22 @@ _processes = dict(at=0, list=[])
 _processes_lock = threading.Lock()
 
 
-def read_processes():
-    """Best effort executable paths; unavailable process data yields an empty list."""
+def read_processes(command_lines=False):
+    """Best effort executable paths; unavailable process data yields an empty list. With `command_lines` (True, or
+    a set of program names) each row gains the command line (None where it cannot be read)."""
+    import procinfo
+    found = procinfo.list_processes(command_lines)
+    if found is not None:
+        return found
     try:
         if os.name == 'nt':
+            if command_lines:
+                ps = ('Get-CimInstance Win32_Process | ForEach-Object { '
+                      '"$($_.ProcessId)|$($_.Name)|$($_.ExecutablePath)|$($_.CommandLine)" }')
+                out = subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True,
+                                     text=True, timeout=30,
+                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+                return [l.split('|', 3) for l in out.splitlines() if l.count('|') >= 3]
             ps = ('Get-CimInstance Win32_Process | '
                   'ForEach-Object { "$($_.ProcessId)|$($_.Name)|$($_.ExecutablePath)" }')
             out = subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True,
@@ -529,7 +541,14 @@ def read_processes():
                     executable = os.readlink(f'/proc/{pid}/exe')
                 except OSError:
                     pass
-                found.append([pid, _base(executable), executable])
+                row = [pid, _base(executable), executable]
+                if command_lines:
+                    try:
+                        with open(f'/proc/{pid}/cmdline', 'rb') as f:
+                            row.append(f.read().replace(b'\0', b' ').decode('utf-8', 'replace').strip())
+                    except OSError:
+                        row.append(None)
+                found.append(row)
         return found
     except (OSError, subprocess.SubprocessError):
         return []

@@ -84,6 +84,7 @@ See [FEED](FEED.md#alerts).
 |---|---|---|
 | `codex_exec_yield_ms` | `0` | Milliseconds a Codex script may run before handing back to the model unasked (Codex's default is 30000); `0` leaves it alone. A larger value saves model requests while a worker waits. |
 | `codex_mcp_allow` | `[]` | MCP server names from your Codex config that relay jobs may load; every other server is switched off. Add `codex_apps` to keep ChatGPT app connectors. |
+| `codex_mcp_on_request` | `[]` | MCP server names from your Codex config that one job may switch on with `run --mcp <name>`; others are refused. Unlike `codex_mcp_allow`, nothing loads unless a job asks. |
 | `codex_plugins_allow` | `[]` | Codex plugin names (as written in your Codex config, for example `name@source`) that relay jobs may load; every other plugin is switched off. |
 | `claude_api_key_file` | `~/.claude/delegate/anthropic-api-key.txt` | API key file; missing or empty refuses the run. |
 | `claude_api_mcp_allow` | `[]` | Explicit Claude API MCP server names, e.g. `["docs"]`. |

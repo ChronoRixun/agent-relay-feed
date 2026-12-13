@@ -144,6 +144,7 @@ class Transcript:
         self.phase, self.phase_since, self.phases = None, None, 0   # from `delegate.py phase "..."` commands
         self.stage_log = []         # every stage named so far, for the timeline
         self._checked = (None, None)    # (final text it was computed for, its result digest)
+        self.check_claims = getattr(self, "check_claims", True)
 
     # ------------------------------------------------------------ reading
 
@@ -321,7 +322,7 @@ class Transcript:
         # the session that started it can resume it
         died = state == "failed" and bool(TRANSIENT.search(" ".join([str(self.api_error or "")] + self.last_text)))
         checked = None
-        if state == "done" and self.last_text:
+        if state == "done" and self.last_text and self.check_claims:
             # a subagent asked to end with a result block gets the same claim checks as a relay job;
             # they read files and run git, so they are done once per final message
             final = "\n".join(self.last_text)
@@ -386,6 +387,15 @@ class ParentNotices:
         self.offset = 0
         self.killed = {}            # agent id -> epoch of the stop
 
+    def state(self):
+        """What restore() needs to carry on from here in another process."""
+        return [self.offset, self.killed]
+
+    def restore(self, saved):
+        if (isinstance(saved, list) and len(saved) == 2 and isinstance(saved[0], int)
+                and isinstance(saved[1], dict)):
+            self.offset, self.killed = saved[0], dict(saved[1])
+
     def pump(self):
         try:
             size = self.path.stat().st_size
@@ -420,7 +430,11 @@ class ClaudeAgents:
     """Discovers recently changed subagent transcripts and keeps one Transcript per file."""
 
     def __init__(self, root=None, window_hours=None, projects=None, humanize=None, hide_types=None,
-                 stall_seconds=None, config=None):
+                 stall_seconds=None, config=None, check_claims=True, notice_cache=None):
+        """`check_claims=False` skips the claim checks of finished agents' result blocks (they read files and run
+        git; a one-shot listing that does not show them need not pay for them). `notice_cache` names a file that
+        keeps how far each parent session transcript has been read, so a one-shot listing need not read every
+        parent transcript from the start."""
         cfg = CONFIG if config is None else config
         self.root = Path(os.path.expanduser(root or cfg["claude_projects_root"]))
         self.window = (window_hours if window_hours is not None else cfg["claude_agents_window_hours"]) * 3600
@@ -432,6 +446,8 @@ class ClaudeAgents:
         self.files = {}
         self.parents = {}           # (session folder, session id) -> ParentNotices
         self.lock = threading.Lock()
+        self.check_claims = check_claims
+        self.notice_cache = Path(notice_cache) if notice_cache else None
 
     def discover(self, now):
         found = []
@@ -482,13 +498,17 @@ class ClaudeAgents:
                 tr = self.files.get(p)
                 if tr is None:
                     tr = self.files[p] = Transcript(p, self.humanize)
+                    tr.check_claims = self.check_claims
                 tr.load_meta()
                 tr.pump()
+            saved = self._load_notices()
             for key in {(tr.path.parent.parent, tr.session) for tr in self.files.values()}:
                 notes = self.parents.get(key)
                 if notes is None:
                     notes = self.parents[key] = ParentNotices(key[0].with_suffix(".jsonl"))
+                    notes.restore(saved.get(str(notes.path)))
                 notes.pump()
+            self._save_notices(saved)
             for tr in self.files.values():
                 notes = self.parents.get((tr.path.parent.parent, tr.session))
                 tr.killed_at = notes.killed.get(tr.agent_id) if notes else None
@@ -508,6 +528,31 @@ class ClaudeAgents:
             if self._wanted(r):
                 out.append(r)
         return sorted(out, key=lambda r: -r["started"])
+
+    def _load_notices(self):
+        if not self.notice_cache:
+            return {}
+        try:
+            data = json.loads(self.notice_cache.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _save_notices(self, saved):
+        if not self.notice_cache:
+            return
+        state = {str(n.path): n.state() for n in self.parents.values()}
+        if state == {k: v for k, v in saved.items() if k in state} and len(saved) == len(state):
+            return
+        tmp = self.notice_cache.with_name(f"{self.notice_cache.name}.{os.getpid()}.tmp")
+        try:
+            tmp.write_text(json.dumps(state), encoding="utf-8")
+            os.replace(tmp, self.notice_cache)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def humanize_tool(name, inp, humanize_command, base):

@@ -4,7 +4,7 @@ description: "External worker: gpt-6.3-astra at high effort, running in the code
 model: haiku
 tools: Bash, Read, Write
 ---
-<!-- generated-by: agent-relay-feed sha256:42d70d5b2a94e9d4e43d148ad3e2bf00b8b9d0872ef8b840c08e30b84beac3b2 -->
+<!-- generated-by: agent-relay-feed sha256:6ea888c44275d9ad80809d9068ab96f8142455262404044f438297a963730a56 -->
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 ChronoRixun -->
@@ -37,7 +37,7 @@ python "${CLAUDE_PLUGIN_ROOT}/delegate.py" run gpt-astra63-high --name "<3-6 wor
 
 - `--name`: a short title for the task in your own words (it is what the owner sees on the status board and in alerts).
 - `--cwd`: the project directory the caller named. If none was named, use your own current working directory.
-- `--mode`: `read` if the caller asked for analysis, review or investigation only, or said not to change files. `write` for normal work (the default). `full` only if the caller explicitly asks for unrestricted access. `read` uses Codex's read-only sandbox, and `write` allows writes inside `--cwd`, `--add-dir` folders and the progress folder (network allowed). `full` turns the sandbox off.
+- `--mode`: `read` if the caller asked for analysis, review or investigation only, or said not to change files. `write` for normal work (the default). `full` only if the caller explicitly asks for unrestricted access. `read` uses Codex's read-only sandbox, and `write` allows writes inside `--cwd`, `--add-dir` folders and the progress folder (network allowed). `full` turns the sandbox off. MCP servers are off; add `--mcp <server>` only when the caller's request names that MCP server (for example REA), and only the servers the caller names.
 - `--preamble "<file>"`: once for each project brief or role file the caller wants placed before the task.
 - `--add-dir "<dir>"`: once for each extra directory that may be written outside the working directory: every folder the caller says may be written, and every folder the caller wants a report or other output saved in.
 - `--effort <effort>`: Use the profile default unless the caller requests an override. Only change effort if the caller explicitly asks.

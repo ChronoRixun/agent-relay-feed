@@ -80,6 +80,8 @@ Mark the resources it takes by default with `"quiet": true` in their config (`"b
   Waiting lists of those resources say they are behind the window.
 - Background commands (`bg`) take no slot unless they ask with `--lease`, so a quiet window does not stop them; `bg`
   prints the window when one is held or queued.
+- While it is held, new Codex jobs wait in the queue and start when it ends (`run --ignore-quiet` starts one anyway;
+  the holder's own jobs are not held back). `board` lists them as `behind the quiet window of <holder>`.
 
 ## Programs running without a slot
 
@@ -95,11 +97,16 @@ A resource's `watch` lists its programs (`"game": {"slots": 4, "watch": ["probe-
 only an `app.exe` whose path has a `runtime` folder in it. A resource named `build` also watches `compiler_processes`
 ([CONFIG](CONFIG.md)), but a compiler counts only while it is working: the board samples its CPU time for about a
 second and a half, so idle helper processes that a build tool keeps around for the next build (MSBuild's reusable
-nodes, for example) do not trip it. Programs in `watch` count whether or not they are busy.
+nodes, for example) do not trip it. Programs in `watch` count whether or not they are busy. A sample another `slots`
+or `board` call took in the last two minutes stands in for that wait, so a board polled every minute does not pause.
+
+A program that only shows up as its interpreter can be matched by its command line: an entry with a space,
+`"python server.py"`, matches a `python` whose command line has `server.py` as a whole argument or at the end of a path
+(`python D:\srv\server.py`, not `oldserver.py`). The warning names it by the entry (`python server.py x1`). Command lines
+are read only for the programs such entries name.
 
 This catches work that skipped the lease, or a worker left running after its job; it cannot tell which job started a
-program, only that no slot of that resource is held. A program that only shows up as its interpreter (a Python script
-appears as `python.exe`) cannot be told apart by name.
+program, only that no slot of that resource is held.
 
 ## Giving way to the owner
 

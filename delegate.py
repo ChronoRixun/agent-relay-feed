@@ -550,9 +550,10 @@ def find_agy():
 # ---------------------------------------------------------------- command building
 
 
-def codex_tool_overrides(path=None):
+def codex_tool_overrides(path=None, mcp=()):
     """-c overrides that switch off every MCP server and plugin in the user's Codex config
-    except the allowlisted ones (config keys codex_mcp_allow / codex_plugins_allow)."""
+    except the allowlisted ones (config keys codex_mcp_allow / codex_plugins_allow) and the servers this job
+    asked for with --mcp (each checked against codex_mcp_on_request when the job was made)."""
     path = Path(path) if path else Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
     try:
         import tomllib
@@ -562,7 +563,8 @@ def codex_tool_overrides(path=None):
         return []
     # ChatGPT account connectors (GitHub, sites, ...) arrive as the built-in codex_apps server.
     out = [] if "codex_apps" in CONFIG["codex_mcp_allow"] else ["-c", "features.apps=false"]
-    for kind, allow in (("mcp_servers", CONFIG["codex_mcp_allow"]), ("plugins", CONFIG["codex_plugins_allow"])):
+    for kind, allow in (("mcp_servers", list(CONFIG["codex_mcp_allow"]) + list(mcp or ())),
+                        ("plugins", CONFIG["codex_plugins_allow"])):
         for name in sorted((data.get(kind) or {})):
             # codex -c splits the key path on dots and does not unquote, so names are
             # passed bare; a name containing a dot cannot be addressed this way.
@@ -579,7 +581,7 @@ def build_codex_cmd(meta, jd):
     if CONFIG["codex_exec_yield_ms"]:
         # how long one Codex script may run before it hands back to the model on its own
         cfg += ["-c", f'features.code_mode.default_exec_yield_time_ms={CONFIG["codex_exec_yield_ms"]}']
-    cfg += codex_tool_overrides()
+    cfg += codex_tool_overrides(mcp=meta.get("mcp") or ())
     flags = []
     if mode == "full":
         flags.append("--dangerously-bypass-approvals-and-sandbox")
@@ -747,6 +749,19 @@ def tool_command(block):
     return params["command"] if isinstance(params.get("command"), str) else json.dumps(params)
 
 
+def tool_call_command(call):
+    """The command line of an OpenAI-style tool call (Kimi and Nous workers): its arguments' `command` when they
+    are JSON with one, else the arguments as they are."""
+    args = (call.get("function") or {}).get("arguments") if isinstance(call, dict) else None
+    try:
+        data = json.loads(args) if isinstance(args, str) else args
+    except ValueError:
+        return str(args or "")
+    if isinstance(data, dict) and isinstance(data.get("command"), str):
+        return data["command"]
+    return args if isinstance(args, str) else json.dumps(data)
+
+
 def agy_tool_text(info):
     """`run_command: <command line>` or `<tool>: <first argument>` for an agy tool step."""
     params = info.get("parameters") or {}
@@ -906,7 +921,12 @@ class ActivityTail:
             summary = summarize_event(self.backend, ev)
             if summary:
                 lines.append(f"{stamp}  {summary}")
-                if summary.startswith(("command (", "tool ")):
+                if ev.get("tool_calls"):
+                    # read each call's own command, not the JSON of its arguments: the activity line is
+                    # shortened, and a closing quote from the JSON once ended up inside a question
+                    for tc in ev["tool_calls"]:
+                        self.worker_said(tool_call_command(tc), starting=True, finished=True)
+                elif summary.startswith(("command (", "tool ")):
                     self.worker_said(summary, starting=self.backend != "codex", finished=True)
         if lines:
             with open(self.dst, "a", encoding="utf-8") as f:
@@ -1423,8 +1443,16 @@ def effective_status(jd):
             return {"state": "starting"}
         return {"state": "lost", "errors": ["runner never started"]}
     if st.get("state") == "running" and not runner_alive(st):
-        time.sleep(0.5)
-        st = load_json(jd / "status.json", st)  # it may have just finished
+        # it may have just finished: a runner writes its final status before it exits. Wait a moment only when the
+        # file was written just now; a runner that died long ago would otherwise cost every board call half a second
+        st = load_json(jd / "status.json", st)
+        try:
+            fresh = time.time() - (jd / "status.json").stat().st_mtime < 5
+        except OSError:
+            fresh = False
+        if st.get("state") == "running" and fresh:
+            time.sleep(0.5)
+            st = load_json(jd / "status.json", st)
         if st.get("state") == "running":
             st["state"] = "lost"
             st.setdefault("errors", []).append("runner process exited without a final status")
@@ -1629,6 +1657,16 @@ def cmd_run(args):
     if not Path(cwd).is_dir():
         sys.exit(f"error: working directory does not exist: {cwd}")
     add_dirs = [str(Path(d).resolve()) for d in args.add_dir]
+    mcp = sorted({m.strip() for part in (getattr(args, "mcp", None) or []) for m in part.split(",") if m.strip()})
+    if mcp:
+        if prof["backend"] != "codex":
+            sys.exit("error: --mcp applies only to Codex profiles")
+        offered = set(CONFIG["codex_mcp_allow"]) | set(CONFIG["codex_mcp_on_request"])
+        refused = [m for m in mcp if m not in offered]
+        if refused:
+            sys.exit(f"error: --mcp {', '.join(refused)}: a job may switch on only the MCP servers the owner listed "
+                     "in the config key codex_mcp_on_request" + (f" ({', '.join(sorted(offered))})" if offered else
+                                                                 " (empty)"))
 
     resume_session, pmeta_for_resume = None, None
     if args.resume:
@@ -1641,6 +1679,8 @@ def cmd_run(args):
             sys.exit(f"error: job {args.resume} has no session id to resume")
         if not args.cwd:
             cwd = pmeta.get("cwd", cwd)
+        if not mcp:         # a follow-up keeps the servers its session started with
+            mcp = list(pmeta.get("mcp") or [])
         pmeta_for_resume = pmeta
 
     after = [d.strip() for part in (getattr(args, "after", None) or []) for d in part.split(",") if d.strip()]
@@ -1657,20 +1697,32 @@ def cmd_run(args):
                           approved=args.approved, max_usd=args.max_usd, after=after, resume_meta=pmeta_for_resume,
                           after_ok=bool(getattr(args, "after_ok", False)),
                           extra=dict(cli_version=cli_version) if prof["backend"] == "claude-api"
-                          else dict(agy_mode=args.agy_mode) if getattr(args, "agy_mode", None) else None)
-    if after:
+                          else dict(agy_mode=args.agy_mode) if getattr(args, "agy_mode", None)
+                          else dict(mcp=mcp) if mcp else None)
+    if prof["backend"] == "codex":
+        meta.update(started_by=os.environ.get("DELEGATE_JOB") or None,
+                    ignore_quiet=bool(getattr(args, "ignore_quiet", False)))
+        save_json(jd / "meta.json", meta)
+    quiet = quiet_blocks(meta)
+    if after or quiet:
         save_json(jd / "status.json", dict(state="queued", queued=time.time()))
-        journal(jd, "queued", ", ".join(after))
-        out(f"QUEUED: {jd.name} ({args.profile} = {meta['label']}) starts when "
-            f"{', '.join(after)} {'has' if len(after) == 1 else 'have'} ended"
-            + (" successfully" if meta["after_ok"] else ""))
+        journal(jd, "queued", ", ".join(after) or "quiet window")
+        if after:
+            out(f"QUEUED: {jd.name} ({args.profile} = {meta['label']}) starts when "
+                f"{', '.join(after)} {'has' if len(after) == 1 else 'have'} ended"
+                + (" successfully" if meta["after_ok"] else "")
+                + (" and the quiet window has ended" if quiet else ""))
+        else:
+            out(f"QUEUED: {jd.name} ({args.profile} = {meta['label']}) starts when the quiet window held by "
+                f"{', '.join(quiet)} ends: new Codex jobs wait while one is held (--ignore-quiet starts it now)")
         start_ready()
         if (load_json(jd / "status.json", {}) or {}).get("state") == "queued":
             report(jd)
             return
     else:
         spawn_runner(jd, meta)
-        out(f"STARTED: {jd.name} ({args.profile} = {meta['label']}, effort={meta['effort']}, mode={args.mode})")
+        out(f"STARTED: {jd.name} ({args.profile} = {meta['label']}, effort={meta['effort']}, mode={args.mode}"
+            + (f", mcp={','.join(meta['mcp'])}" if meta.get("mcp") else "") + ")")
     wait_for(jd, args.wait)
 
 
@@ -1989,7 +2041,7 @@ def start_ready():
                 journal(jd, "cancelled", st["errors"][0])
                 notify.outcome(job_title(meta, jd.name), meta.get("label", "?"), "cancelled", summary=st["errors"][0])
                 continue
-            if running >= CONFIG["queue_max_running"]:
+            if running >= CONFIG["queue_max_running"] or quiet_blocks(meta):
                 continue
             save_json(jd / "status.json", dict(state="starting", started=time.time(), queued=st.get("queued")))
             journal(jd, "released", ", ".join(deps))
@@ -2021,7 +2073,7 @@ def auto_resume(jd, meta, status, errors):
                                add_dirs=meta.get("add_dirs") or [], resume_job=jd.name, resume_session=status["session_id"],
                                max_minutes=meta.get("max_minutes", DEFAULT_MAX_MINUTES),
                                name=job_title(meta, jd.name), auto_resumes=meta.get("auto_resumes", 0) + 1,
-                               resume_meta=meta)
+                               resume_meta=meta, extra=dict(mcp=meta["mcp"]) if meta.get("mcp") else None)
     spawn_runner(new, new_meta)
     journal(jd, "resumed", new.name)
     return new.name
@@ -2476,6 +2528,8 @@ def cmd_release(args):
         out(f"RELEASED: {', '.join(freed)}" if freed else "Nothing to release.")
         for line in restored:
             out(line)
+        if freed and args.resource == leases.QUIET:
+            start_ready()           # Codex jobs held back by the window
     except OSError:
         out("ok: the slot is released for you.")       # sandboxed worker: its runner does it
 
@@ -2485,6 +2539,14 @@ def quiet_rows(now=None):
         return leases.quiet_snapshot(DELEGATE_ROOT, job_running, now)
     except (OSError, ValueError):
         return []
+
+
+def quiet_blocks(meta, now=None):
+    """Holders of quiet windows that keep this job from starting now: a Codex job waits while one is held,
+    unless it was made with --ignore-quiet or by the very job that holds the window."""
+    if meta.get("backend") != "codex" or meta.get("ignore_quiet"):
+        return []
+    return [q["holder"] for q in quiet_rows(now) if q["granted"] and q["holder"] != meta.get("started_by")]
 
 
 def quiet_lines(now=None, doing=lambda holder: ""):
@@ -2505,23 +2567,49 @@ def quiet_lines(now=None, doing=lambda holder: ""):
 
 
 def watch_entry(entry):
-    """(program name, folder or None) for a `watch` entry: `probe-tool`, or `runtime/app.exe` for an
-    app.exe whose path has a `runtime` folder in it (any letter case, with or without .exe)."""
-    norm = normalize_path(entry).casefold()
+    """(program name, folder or None, command-line text or None) for a `watch` entry: `probe-tool`;
+    `runtime/app.exe` for an app.exe whose path has a `runtime` folder in it (any letter case, with or without
+    .exe); `python server.py` for a python whose command line has `server.py` in it as a whole word or path end
+    (a space starts the command-line text)."""
+    program, _, args = str(entry).strip().partition(" ")
+    norm = normalize_path(program).casefold()
     folder, _, name = norm.rpartition("/")
-    return name.removesuffix(".exe"), (folder or None)
+    args = normalize_path(args.strip()).casefold() if args.strip() else None
+    return name.removesuffix(".exe"), (folder or None), args
 
 
-def watch_matches(entry, name, path):
-    want, folder = entry
+_ARG_EDGE = " \t\"'"
+
+
+def _has_argument(command_line, text):
+    """Whether `text` appears in a command line as a whole argument or the end of a path (`server.py` matches
+    `C:\\x\\server.py` and `"server.py"`, not `oldserver.py` or `server.pyc`)."""
+    line = normalize_path(command_line or "").casefold()
+    start = line.find(text)
+    while start >= 0:
+        end = start + len(text)
+        if (start == 0 or line[start - 1] in _ARG_EDGE + "/=") and (end == len(line) or line[end] in _ARG_EDGE):
+            return True
+        start = line.find(text, start + 1)
+    return False
+
+
+def watch_matches(entry, name, path, command_line=None):
+    want, folder, args = entry
     if name.casefold().removesuffix(".exe") != want:
         return False
-    return folder is None or f"/{folder}/" in "/" + normalize_path(path or "").casefold().rpartition("/")[0] + "/"
+    if folder is not None and f"/{folder}/" not in "/" + normalize_path(path or "").casefold().rpartition("/")[0] + "/":
+        return False
+    return args is None or _has_argument(command_line, args)
 
 
 def cpu_seconds(pids):
     """{pid: CPU seconds used so far} for these processes; {} when it cannot be read."""
     pids = [str(int(p)) for p in pids]
+    import procinfo
+    found = procinfo.cpu_seconds(pids)
+    if found is not None:
+        return found
     try:
         if os.name == "nt":
             out = subprocess.run(["powershell", "-NoProfile", "-Command",
@@ -2545,15 +2633,45 @@ def cpu_seconds(pids):
         return {}
 
 
+CPU_SAMPLES_CACHE = "cpu-samples.json"
+
+
 def busy_only(pids, wait=None):
     """The processes among these that used CPU over a short wait: idle ones (a build tool's reusable
-    worker processes waiting for the next build) do not count. All of them if CPU time cannot be read."""
+    worker processes waiting for the next build) do not count. All of them if CPU time cannot be read.
+    A sample another call took one second to two minutes ago (kept in a small file) stands in for the wait, so
+    a board polled every minute does not sleep each time."""
     before = cpu_seconds(pids)
     if not before:
         return list(pids)
-    time.sleep(CPU_SAMPLE_S if wait is None else wait)
-    after = cpu_seconds(pids)
-    return [p for p in pids if str(p) in after and after[str(p)] - before.get(str(p), -1) > CPU_BUSY_S]
+    now = time.time()
+    path = DELEGATE_ROOT / CPU_SAMPLES_CACHE
+    old = load_json(path, {})
+    old = old if isinstance(old, dict) else {}
+    busy, unknown = [], []
+    for p in pids:
+        key = str(p)
+        prev = old.get(key)
+        if key in before and isinstance(prev, list) and len(prev) == 2 and 1 <= now - prev[0] <= 120 \
+                and before[key] >= prev[1]:
+            if (before[key] - prev[1]) / (now - prev[0]) * CPU_SAMPLE_S > CPU_BUSY_S:
+                busy.append(p)
+        else:
+            unknown.append(p)
+    sample = {k: [now, v] for k, v in before.items()}
+    if unknown:
+        time.sleep(CPU_SAMPLE_S if wait is None else wait)
+        after = cpu_seconds(unknown)
+        busy += [p for p in unknown if str(p) in after and after[str(p)] - before.get(str(p), -1) > CPU_BUSY_S]
+        sample.update({k: [time.time(), v] for k, v in after.items()})
+    try:
+        keep = {k: v for k, v in old.items() if isinstance(v, list) and len(v) == 2 and now - v[0] <= 120
+                and k not in sample}
+        keep.update(sample)
+        save_json(path, keep)
+    except OSError:
+        pass
+    return [p for p in pids if p in busy]
 
 
 def unleased_warning():
@@ -2577,21 +2695,29 @@ def unleased_warning():
     if not watched:
         return None
     import feed
-    if time.time() - _owner_programs["at"] > 10:
-        _owner_programs.update(at=time.time(), list=feed.read_processes())
-    procs = _owner_programs["list"]
+    by_line = {e[0] for entries in watched.values() for e in entries if e[2]}
+    if by_line:     # entries that match a command line need one, read for those programs only
+        procs = [tuple(row) for row in feed.read_processes(command_lines=by_line)]
+    else:
+        if time.time() - _owner_programs["at"] > 10:
+            _owner_programs.update(at=time.time(), list=feed.read_processes())
+        procs = [tuple(row) + (None,) for row in _owner_programs["list"]]
     lines = []
     for resource, entries in watched.items():
-        found = [(pid, name) for pid, name, path in procs if any(watch_matches(e, name, path) for e in entries)]
+        found = []          # (pid, what to call it): a command-line entry is named with its text
+        for pid, name, path, cmd in procs:
+            hit = next((e for e in entries if watch_matches(e, name, path, cmd)), None)
+            if hit:
+                found.append((pid, f"{hit[0]} {hit[2]}" if hit[2] else name.casefold().removesuffix(".exe")))
         if resource == "build":
-            idle_check = [(pid, name) for pid, name, path in procs if any(watch_matches(e, name, path) for e in compilers)
-                          and (pid, name) not in found]
+            seen = {pid for pid, _ in found}
+            idle_check = [(pid, name.casefold().removesuffix(".exe")) for pid, name, path, _cmd in procs
+                          if pid not in seen and any(watch_matches(e, name, path) for e in compilers)]
             busy = set(busy_only([pid for pid, _ in idle_check])) if idle_check else set()
             found += [(pid, name) for pid, name in idle_check if pid in busy]
         counts = {}
-        for _pid, name in found:
-            base = name.casefold().removesuffix(".exe")
-            counts[base] = counts.get(base, 0) + 1
+        for _pid, label in found:
+            counts[label] = counts.get(label, 0) + 1
         if counts:
             what = "compilers" if resource == "build" and not CONFIG["resources"][resource].get("watch") else "programs"
             lines.append(f"  WARN: {what} running while nobody holds {resource}: "
@@ -2702,27 +2828,48 @@ def _claude_records():
     if not CONFIG["claude_agents_enabled"]:
         return []
     import claude_agents
-    return claude_agents.ClaudeAgents().scan()
+    return claude_agents.ClaudeAgents(check_claims=False, notice_cache=DELEGATE_ROOT / CLAUDE_NOTICES_CACHE).scan()
 
 
 def _phase_text(phase, since, now):
     return f"phase: {phase} ({fmt_secs(now - since)})" if phase else "no phase reported"
 
 
+CODEX_SESSIONS_CACHE = "codex-sessions-cache.json"
+CLAUDE_NOTICES_CACHE = "claude-notices-cache.json"
+
+
 def codex_relay_sessions():
-    """One Codex session can belong to multiple resumed relay jobs."""
+    """One Codex session can belong to multiple resumed relay jobs. A finished job's session never changes, so
+    finished jobs are remembered in a cache file: reading every job folder on each board call cost most of a second."""
     mapped = {}
-    if JOBS_ROOT.is_dir():
-        for jd in JOBS_ROOT.iterdir():
-            if not jd.is_dir():
-                continue
+    if not JOBS_ROOT.is_dir():
+        return mapped
+    cache_path = DELEGATE_ROOT / CODEX_SESSIONS_CACHE
+    cache = load_json(cache_path, {})
+    cache = cache if isinstance(cache, dict) else {}
+    names = {jd.name for jd in JOBS_ROOT.iterdir() if jd.is_dir()}
+    fresh = {}
+    for name in names:
+        row = cache.get(name)
+        if not (isinstance(row, list) and len(row) == 2):
+            jd = JOBS_ROOT / name
             st = load_json(jd / "status.json", {}) or {}
             sid = st.get("session_id")
-            if not isinstance(sid, str):
-                continue
-            meta = load_json(jd / "meta.json", {}) or {}
-            if meta.get("backend") == "codex":
-                mapped.setdefault(sid.lower(), []).append(dict(id=jd.name, name=job_title(meta, jd.name)))
+            meta = (load_json(jd / "meta.json", {}) or {}) if isinstance(sid, str) else {}
+            row = [sid.lower() if isinstance(sid, str) and meta.get("backend") == "codex" else None,
+                   job_title(meta, name) if meta else None]
+            if st.get("state") in TERMINAL:
+                fresh[name] = row
+        if row[0]:
+            mapped.setdefault(row[0], []).append(dict(id=name, name=row[1]))
+    if fresh or len(cache) != len(names & cache.keys()):
+        cache = {k: v for k, v in cache.items() if k in names}
+        cache.update(fresh)
+        try:
+            save_json(cache_path, cache)
+        except OSError:
+            pass
     return mapped
 
 
@@ -2737,6 +2884,10 @@ def _native_records():
 
 def cmd_board(args):
     """Every running agent on one line each, then recent outcomes: cheap enough to answer 'how is it going?'."""
+    try:
+        start_ready()           # a quiet window may have run out since anything last looked
+    except OSError:
+        pass
     now = time.time()
     stall = CONFIG["stall_seconds"]
     running, finished, queued = [], [], []
@@ -2762,7 +2913,8 @@ def cmd_board(args):
                 finished.append((ended, line))
             continue
         if state == "queued":
-            queued.append(f"  {jd.name}  {job_title(meta, jd.name)}  ({meta.get('label', '?')})  behind {', '.join(meta.get('after') or [])}")
+            behind = list(meta.get("after") or []) + [f"the quiet window of {h}" for h in quiet_blocks(meta, now)]
+            queued.append(f"  {jd.name}  {job_title(meta, jd.name)}  ({meta.get('label', '?')})  behind {', '.join(behind) or 'nothing (starts next)'}")
             continue
         info = phase_info(jd)
         try:
@@ -3366,6 +3518,12 @@ def main():
     r.add_argument("--agy-mode", choices=AGY_WRITE_MODES,
                    help="Antigravity profiles in write mode: auto (default; edits plus sandboxed safe commands) or "
                         "accept-edits (file edits only)")
+    r.add_argument("--mcp", action="append", metavar="SERVER",
+                   help="Codex profiles: also switch on this MCP server from your Codex config for this job "
+                        "(repeatable); only servers listed in the config key codex_mcp_on_request")
+    r.add_argument("--ignore-quiet", action="store_true",
+                   help="Codex profiles: start now even while a quiet window is held (new Codex jobs otherwise "
+                        "wait for it to end)")
     r.add_argument("--resume", metavar="JOB_ID")
     r.add_argument("--after", action="append", metavar="JOB_ID",
                    help="queue this job until that job (or agent-<id> Claude subagent) has ended; repeatable")

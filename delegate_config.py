@@ -59,7 +59,7 @@ DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 # config; everything else (desktop control, messaging, account tools) is
                 # switched off so a background agent cannot drive the real mouse and
                 # keyboard or act outside its brief.
-                codex_mcp_allow=[], codex_plugins_allow=[],
+                codex_mcp_allow=[], codex_mcp_on_request=[], codex_plugins_allow=[],
                 # Milliseconds a Codex script may run before it hands back to the model unasked
                 # (Codex's own default is 30000). 0 leaves Codex's default alone. A larger value
                 # saves model requests while a worker waits on `ask` or on a long command.
@@ -126,7 +126,7 @@ def _valid(key, value):
         return type(value) in (int, float) and math.isfinite(value) and value > 0
     if key == "claude_api_max_denials":
         return type(value) is int and 0 <= value <= 100
-    if key in ("job_path_roots", "activity_ignore_paths", "codex_mcp_allow", "codex_plugins_allow", "guard_allow_dirs",
+    if key in ("job_path_roots", "activity_ignore_paths", "codex_mcp_allow", "codex_mcp_on_request", "codex_plugins_allow", "guard_allow_dirs",
                "claude_api_allowed_tools",
                "claude_agents_projects", "codex_agents_projects", "claude_api_mcp_allow"):
         return _strings(value)

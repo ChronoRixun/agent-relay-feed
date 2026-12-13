@@ -123,7 +123,9 @@ SANDBOX_NOTE = {
                    "Copy any owner-specified --max-usd cap. Every follow-up needs its own approval. "
                    "Never invent an approval or read, create or copy API keys; the runner loads the configured key file."),
     "codex": ("`read` uses Codex's read-only sandbox, and `write` allows writes inside `--cwd`, "
-              "`--add-dir` folders and the progress folder (network allowed). `full` turns the sandbox off."),
+              "`--add-dir` folders and the progress folder (network allowed). `full` turns the sandbox off. "
+              "MCP servers are off; add `--mcp <server>` only when the caller's request names that MCP server "
+              "(for example REA), and only the servers the caller names."),
     "agy": ("`read` and `write` run Antigravity's auto mode in its Windows sandbox: edits and safe, reversible "
             "commands are approved, and `read` also denies writes to `--cwd` and `--add-dir` folders. `write` "
             "may take `--agy-mode accept-edits` (edits, but no commands) when the caller asks for it. Headless "

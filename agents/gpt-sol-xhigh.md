@@ -4,7 +4,7 @@ description: "External worker: gpt-6.1-sol at xhigh effort, running in the codex
 model: sonnet
 tools: Bash, Read, Write
 ---
-<!-- generated-by: agent-relay-feed sha256:adc8bc2745eb0710240531f93b6b71c2d3f6cf2f02b497967a99d4441dca9489 -->
+<!-- generated-by: agent-relay-feed sha256:6e1ed2d654c9eab2dd6a8335bfe0b71a2e73dc2a97d75b51f615a2540e22fa20 -->
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 ChronoRixun -->
@@ -37,7 +37,7 @@ python "${CLAUDE_PLUGIN_ROOT}/delegate.py" run gpt-sol-med --effort xhigh --name
 
 - `--name`: a short title for the task in your own words (it is what the owner sees on the status board and in alerts).
 - `--cwd`: the project directory the caller named. If none was named, use your own current working directory.
-- `--mode`: `read` if the caller asked for analysis, review or investigation only, or said not to change files. `write` for normal work (the default). `full` only if the caller explicitly asks for unrestricted access. `read` uses Codex's read-only sandbox, and `write` allows writes inside `--cwd`, `--add-dir` folders and the progress folder (network allowed). `full` turns the sandbox off.
+- `--mode`: `read` if the caller asked for analysis, review or investigation only, or said not to change files. `write` for normal work (the default). `full` only if the caller explicitly asks for unrestricted access. `read` uses Codex's read-only sandbox, and `write` allows writes inside `--cwd`, `--add-dir` folders and the progress folder (network allowed). `full` turns the sandbox off. MCP servers are off; add `--mcp <server>` only when the caller's request names that MCP server (for example REA), and only the servers the caller names.
 - `--preamble "<file>"`: once for each project brief or role file the caller wants placed before the task.
 - `--add-dir "<dir>"`: once for each extra directory that may be written outside the working directory: every folder the caller says may be written, and every folder the caller wants a report or other output saved in.
 - `--effort <effort>`: Always pass `--effort xhigh` for this variant. Only change effort if the caller explicitly asks.

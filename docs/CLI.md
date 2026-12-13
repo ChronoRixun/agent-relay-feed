@@ -52,6 +52,13 @@ python delegate.py cancel <job_id>
   ([BACKENDS](BACKENDS.md)).
 - Antigravity (`agy-*`) jobs in `--mode write` take `--agy-mode accept-edits` for edits without commands instead of
   the default `auto` ([BACKENDS](BACKENDS.md#google-antigravity)).
+- Codex jobs take `--mcp <server>` (repeatable) to switch on one MCP server from your Codex config for that job only.
+  Only servers listed in `codex_mcp_on_request` are accepted; a follow-up with `--resume` keeps the servers its
+  session started with ([BACKENDS](BACKENDS.md)).
+- While a quiet window is held, a new Codex job waits in the queue until it ends (`QUEUED: ... starts when the quiet
+  window held by <holder> ends`), so a timing run is not slowed by a Codex start. `--ignore-quiet` starts it at once;
+  jobs started by the job that holds the window, and jobs of other backends, are not held back
+  ([SLOTS](SLOTS.md#quiet-windows)).
 
 ## Stages and the board
 
@@ -68,6 +75,11 @@ from a read-only sandbox is in [INTERNALS](INTERNALS.md#how-stages-and-commands-
 queued jobs, slots, spend and recent outcomes. A finished job with flagged claims lists up to three `FLAG:` lines
 under it, with the `status` command for the rest. It also lists subagents cut off by a connection error, with the step
 that resumes them ([FEED](FEED.md#claude-code-subagents)).
+
+Several sessions may poll it, so it keeps its cost down: it reads the process list straight from Windows rather than
+through PowerShell, skips the claim checks of finished Claude Code subagents (the feed and `wait --any` still run them),
+and keeps small caches in `~/.claude/delegate/` that later calls carry on from ([INTERNALS](INTERNALS.md#where-jobs-are-kept)).
+It also starts queued jobs that are free to start, such as Codex jobs held back by a quiet window that has run out.
 
 ## One wake-up per outcome
 

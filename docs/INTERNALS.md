@@ -17,7 +17,9 @@ override the two storage roots.
 Next to them in `~/.claude/delegate/`: `config.json` (yours, optional), `leases.json` (slots, under a lock file),
 `baselines/` (saved shared state), `reviewed.json` (the reviewed marks), `inbox/` (briefs written by relay agents),
 `agent-overrides.json` (descriptions kept by the installer) and the spend ledgers `claude-api-ledger.jsonl` and
-`nous-ledger.jsonl`. The source filenames and this storage layout stay unchanged for compatibility.
+`nous-ledger.jsonl`. Three small caches keep `board` cheap; deleting any of them only costs the next call some time:
+`codex-sessions-cache.json` (the Codex session of each finished job), `claude-notices-cache.json` (how far each Claude
+Code session transcript has been read for stopped subagents) and `cpu-samples.json` (recent CPU times of compilers). The source filenames and this storage layout stay unchanged for compatibility.
 
 ## The detached runner
 

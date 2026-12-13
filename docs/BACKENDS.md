@@ -26,6 +26,11 @@ in `codex_mcp_allow` / `codex_plugins_allow`. This keeps a background agent away
 account tools you use interactively. Names containing a dot cannot be addressed by `codex -c` and stay as configured.
 Kimi jobs are unaffected.
 
+A server only some jobs need (one that starts a virtual machine, say) can be offered instead of allowed: list it in
+`codex_mcp_on_request`, and a job that needs it asks with `run ... --mcp <name>`. Every other job keeps it switched
+off. A name not on that list is refused before the job is made. The Codex relays pass `--mcp` only when the caller's
+request names the server.
+
 `codex_exec_yield_ms` sets how long a Codex script may run before it hands back to the model unasked (Codex's own
 default is 30000 ms). A larger value saves model requests while a worker waits on `ask`, `lease` or a long command.
 
