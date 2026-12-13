@@ -36,8 +36,8 @@ Run it once in the background and do other work. It returns once for each outcom
 Code subagent cut off by a connection error, then prints the exact `NEXT:` command to start the next wait. Do not poll,
 and do not start a second job to find out how the first is doing.
 
-If another session supervises jobs on the same machine, give your jobs an owner name (`run ... --owner show`) and wait
-with `wait --any --owner show`: each session then gets only its own outcomes and questions ([CLI](CLI.md#one-wake-up-per-outcome)).
+If another session supervises jobs on the same machine, give your jobs an owner name (`run ... --owner nightly`) and wait
+with `wait --any --owner nightly`: each session then gets only its own outcomes and questions ([CLI](CLI.md#one-wake-up-per-outcome)).
 
 ## 3. Status costs one command
 

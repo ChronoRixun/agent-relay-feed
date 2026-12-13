@@ -256,41 +256,41 @@ class OwnerTests(unittest.TestCase):
         return out.getvalue()
 
     def test_each_supervisor_gets_only_its_own_news(self):
-        self.job("job-show", owner="show", state="done")
-        self.job("job-legends", owner="legends", state="done")
+        self.job("job-alpha", owner="team-a", state="done")
+        self.job("job-b", owner="team-b", state="done")
         self.job("job-plain", state="done")
-        asking = self.job("job-ask", owner="legends")
+        asking = self.job("job-ask", owner="team-b")
         D.journal(asking, "asked", "Ship it?")
-        legends = self.wait("legends")
-        self.assertIn("OUTCOME: job-legends done", legends)
-        self.assertIn("QUESTION: job-ask", legends)
-        self.assertNotIn("job-show", legends)
-        self.assertNotIn("job-plain", legends)
-        self.assertIn("wait --any --owner legends", legends)
+        b_news = self.wait("team-b")
+        self.assertIn("OUTCOME: job-b done", b_news)
+        self.assertIn("QUESTION: job-ask", b_news)
+        self.assertNotIn("job-alpha", b_news)
+        self.assertNotIn("job-plain", b_news)
+        self.assertIn("wait --any --owner team-b", b_news)
         plain = self.wait()
         self.assertIn("OUTCOME: job-plain done", plain)
-        self.assertNotIn("job-show", plain)
+        self.assertNotIn("job-alpha", plain)
         self.assertNotIn("job-ask", plain)
-        self.assertIn("OUTCOME: job-show done", self.wait("show"))
-        self.assertNotIn("OUTCOME", self.wait("show"))           # once each
+        self.assertIn("OUTCOME: job-alpha done", self.wait("team-a"))
+        self.assertNotIn("OUTCOME", self.wait("team-a"))           # once each
 
     def test_run_records_the_owner_and_follow_ups_keep_it(self):
         (self.td / "brief.md").write_text("Do it.", encoding="utf-8")
         args = dict(profile="nous-deepseek-flash", prompt_file=str(self.td / "brief.md"), cwd=str(self.td), name=None,
                     mode="write", preamble=[], effort=None, add_dir=[], agy_mode=None, resume=None, after=None,
                     after_ok=False, wait=0, max_minutes=5, approved=None, max_usd=None, mcp=None,
-                    ignore_quiet=False, owner="legends")
+                    ignore_quiet=False, owner="team-b")
         with patch.multiple(D, spawn_runner=lambda jd, meta: None, wait_for=lambda jd, wait: None), \
                 patch.object(D.nous, "read_key", lambda cfg: "k"), contextlib.redirect_stdout(io.StringIO()):
             D.cmd_run(SimpleNamespace(**args))
             first = sorted((self.td / "jobs").iterdir())[-1]
-            self.assertEqual(json.loads((first / "meta.json").read_text(encoding="utf-8"))["owner"], "legends")
+            self.assertEqual(json.loads((first / "meta.json").read_text(encoding="utf-8"))["owner"], "team-b")
             (first / "status.json").write_text(json.dumps(dict(state="done", session_id="s", finished=1)),
                                                encoding="utf-8")
             time.sleep(1.1)
             D.cmd_run(SimpleNamespace(**dict(args, owner=None, resume=first.name)))
             second = sorted((self.td / "jobs").iterdir())[-1]
-            self.assertEqual(json.loads((second / "meta.json").read_text(encoding="utf-8"))["owner"], "legends")
+            self.assertEqual(json.loads((second / "meta.json").read_text(encoding="utf-8"))["owner"], "team-b")
             with self.assertRaises(SystemExit):
                 D.cmd_run(SimpleNamespace(**dict(args, owner="two words")))
 
