@@ -305,6 +305,37 @@ class PartialHoldTests(unittest.TestCase):
             self.assertIsNone(D.partial_hold_note("desktop", 1, is_job=False))
 
 
+class QuietHolderScriptTests(unittest.TestCase):
+    """A script run inside a quiet window: told whose window it is, and its release keeps the window whole."""
+
+    def test_a_script_inside_the_window(self):
+        with temporary_directory() as td, patch.multiple(D, DELEGATE_ROOT=Path(td), JOBS_ROOT=Path(td) / "jobs",
+                                                         owner_programs=lambda names: []), \
+                patch.dict(D.CONFIG, resources=dict(game=dict(slots=2, quiet=True), build=dict(slots=2, quiet=True))):
+            def lease(holder, resource, **kw):
+                args = dict(job=None, holder=holder, wait=0, count=1, max_minutes=None, kinds=None, resource=resource)
+                args.update(kw)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    D.cmd_lease(SimpleNamespace(**args))
+                return out.getvalue().splitlines()
+            self.assertTrue(lease("chain", "quiet", max_minutes=30)[-1].startswith("GRANTED"))
+            other = lease("chain-ab", "game")
+            self.assertIn("--as chain", other[0])
+            self.assertTrue(other[-1].startswith("NOT YET"))             # the last line stays the answer
+            self.assertTrue(lease("chain", "game")[-1].startswith("GRANTED"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                D.cmd_release(SimpleNamespace(job=None, holder="chain", resource="game"))
+            held = D.leases.holding(D.DELEGATE_ROOT, "game", "chain")
+            self.assertEqual(len(held), 2)                               # the window's slots stay with it
+            # a session's partial hold: the note comes before GRANTED
+            with contextlib.redirect_stdout(io.StringIO()):
+                D.cmd_release(SimpleNamespace(job=None, holder="chain", resource="quiet"))
+            lines = lease("measure", "build")
+            self.assertTrue(lines[0].startswith("NOTE: you hold 1 of 2 build slots"))
+            self.assertTrue(lines[-1].startswith("GRANTED"))
+
+
 class CleanTempTests(unittest.TestCase):
     def test_a_finished_jobs_temp_goes_and_what_a_link_points_to_stays(self):
         with temporary_directory() as td, patch.multiple(D, JOBS_ROOT=Path(td) / "jobs", DELEGATE_ROOT=Path(td)):

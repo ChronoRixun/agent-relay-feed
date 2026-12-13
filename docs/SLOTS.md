@@ -93,6 +93,10 @@ Mark the resources it takes by default with `"quiet": true` in their config (`"b
   Waiting lists of those resources say they are behind the window.
 - Background commands (`bg`) take no slot unless they ask with `--lease`, so a quiet window does not stop them; `bg`
   prints the window when one is held or queued.
+- A script run as part of the window leases as the window's holder (`--as timing`): that holder already has every
+  slot, so the lease is granted at once, and releasing one resource gives back only what it leased itself, never the
+  slots that came with the window. Leasing under another name waits like everyone else; the reply names the holder to
+  use instead.
 - While it is held, new Codex jobs wait in the queue and start when it ends (`run --ignore-quiet` starts one anyway;
   the holder's own jobs are not held back). `board` lists them as `behind the quiet window of <holder>`.
 

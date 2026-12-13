@@ -389,7 +389,10 @@ def release(root, holder, resource=None):
             return freed
         for name in ([resource] if resource else [n for n in state if n not in (WAITING, QUIET_KEY)]):
             entries = state.get(name) if isinstance(state.get(name), list) else []
-            keep = [e for e in entries if not (isinstance(e, dict) and e.get("holder") == holder)]
+            # releasing one resource gives back what the holder leased itself; slots that came with its quiet
+            # window go back with the window (a script run inside the window may release what it leased)
+            keep = [e for e in entries if not (isinstance(e, dict) and e.get("holder") == holder
+                                               and not (resource and e.get("quiet")))]
             if len(keep) != len(entries):
                 freed.append(name)
                 state[name] = keep

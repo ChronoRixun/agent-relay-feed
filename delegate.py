@@ -2577,20 +2577,24 @@ def cmd_lease(args):
                    if len(mine) >= count else dict(ok=False, reason=waiting.get(resource) or "waiting for a free slot"))
         if got["ok"]:
             values = [v for v in got["values"] if v]
+            note = partial_hold_note(resource, len(got["slots"]), is_job)
+            if note:            # before GRANTED: scripts read the last line (`lease ... | tail -1`)
+                out(note)
             if count == 1:
                 out(f"GRANTED: {resource} slot {got['slots'][0]}." + (f" Use: {values[0]}" if values else "")
                     + " Release it as soon as you are done.")
             else:
                 out(f"GRANTED: {resource} slots {', '.join(str(n) for n in got['slots'])}."
                     + (f" Use: {', '.join(values)}" if values else "") + " Release them as soon as you are done.")
-            note = partial_hold_note(resource, len(got["slots"]), is_job)
-            if note:
-                out(note)
             return
         reason = got["reason"]
         if got.get("unknown") or time.time() - since >= wait_s:
             break
         time.sleep(min(ASK_POLL_S, max(0.05, wait_s)))
+    window = re.match(r"a quiet window is held by ([\w.-]+)", str(reason or ""))
+    if window and not is_job:   # printed first: scripts read the last line (`lease ... | tail -1`)
+        out(f"If this work is part of that quiet window, lease as its holder instead (--as {window.group(1)}): "
+            f"it already holds every slot of {resource}.")
     out(f"NOT YET: {reason}. Do not use {resource} now. Do work that does not need it, then run the same "
         "lease command again.")
 
