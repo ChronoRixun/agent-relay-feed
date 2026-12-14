@@ -93,12 +93,9 @@ SPECS = [
          about="Google Gemini 4 Hydrogen at high effort: half Neon's price; implementation work and second "
                "opinions that need more care than the medium variant."),
     # Free models from xKiro, run by the Kimi CLI: no money, a per-job token cap
-    dict(name="xkiro-deepseek-flash", profile="xkiro-deepseek-flash",
-         about="DeepSeek V4.1 Flash, free on xKiro: the same model as nous-deepseek-flash at no cost; bulk and "
-               "routine work (gate runs, scripted chores, log triage, simple fixes)."),
-    dict(name="xkiro-glm53-flash", profile="xkiro-glm53-flash",
-         about="Z.ai GLM 5.3 Flash, free on xKiro: the same model as nous-glm53-flash at no cost; routine coding, "
-               "chores and quick second looks."),
+    dict(name="xkiro-qwen-max", profile="xkiro-qwen-max",
+         about="Qwen3.8 Max, free on xKiro: Alibaba's previous flagship, with thinking on, at no cost; routine and "
+               "medium coding, chores and second opinions without spending credits."),
     dict(name="xkiro-qwen-coder", profile="xkiro-qwen-coder",
          about="Qwen3 Coder Plus, free on xKiro: Alibaba's coding model with a 1M-token context; implementation "
                "work, scripts and tests where a cheap coder will do."),

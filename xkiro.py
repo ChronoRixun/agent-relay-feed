@@ -16,14 +16,12 @@ KEY_ENV = "XKIRO_API_KEY"
 LEDGER = "xkiro-ledger.jsonl"
 
 # Kimi model alias -> xKiro model id. All are free: their fallback prices are zero, and they run only while the
-# live list confirms they are free.
+# live list confirms they are free. Only `:free` models are here: on 2026-12-13 the `-free` ones (DeepSeek V4.1 Flash,
+# GLM 5.3 Flash, MiniMax M3.1 Flash) answered 403 "available with a subscription plan only" on the Free plan, even
+# though the list marks them free, while every `:free` model answered.
 MODELS = {
-    "xkiro/deepseek-v4.1-flash-free": dict(id="deepseek/deepseek-v4.1-flash-free", free=True,
-                                           efforts=["low", "medium", "high", "xhigh", "max"],
-                                           context=1000000, prices=(0.0, 0.0, 0.0)),
-    "xkiro/glm-5.3-flash-free": dict(id="z-ai/glm-5.3-flash-free", free=True,
-                                     efforts=["low", "medium", "high", "xhigh", "max"],
-                                     context=1000000, prices=(0.0, 0.0, 0.0)),
+    "xkiro/qwen3.8-max-free": dict(id="qwen/qwen3.8-max:free", free=True, efforts=["off", "on"],
+                                   context=1000000, prices=(0.0, 0.0, 0.0)),
     "xkiro/qwen3-coder-plus-free": dict(id="qwen/qwen3-coder-plus:free", free=True, efforts=[],
                                         prices=(0.0, 0.0, 0.0)),
     "xkiro/muse-ember-1.1-free": dict(id="meta/muse-ember-1.1:free", free=True, efforts=[],

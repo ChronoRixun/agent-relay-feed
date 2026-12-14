@@ -30,16 +30,16 @@ def model_list(**prices):
 
 class XkiroModelTests(unittest.TestCase):
     def test_prices_are_read_per_token(self):
-        got = X.XKIRO.live_prices({"deepseek/deepseek-v4.1-flash-free"},
-                                  fetch=lambda: model_list(**{"deepseek/deepseek-v4.1-flash-free":
+        got = X.XKIRO.live_prices({"qwen/qwen3.8-max:free"},
+                                  fetch=lambda: model_list(**{"qwen/qwen3.8-max:free":
                                                               dict(input=2, output=10, cache_read=0.1)}))
-        for have, want in zip(got["deepseek/deepseek-v4.1-flash-free"], (2e-6, 1e-7, 1e-5)):
+        for have, want in zip(got["qwen/qwen3.8-max:free"], (2e-6, 1e-7, 1e-5)):
             self.assertAlmostEqual(have, want, places=15)
 
     def test_free_only_while_the_list_says_so(self):
-        alias = "xkiro/glm-5.3-flash-free"
+        alias = "xkiro/qwen3-coder-plus-free"
         self.assertTrue(X.XKIRO.free_now(alias, fetch=model_list))
-        self.assertFalse(X.XKIRO.free_now(alias, fetch=lambda: model_list(**{"z-ai/glm-5.3-flash-free": dict(input=1)})))
+        self.assertFalse(X.XKIRO.free_now(alias, fetch=lambda: model_list(**{"qwen/qwen3-coder-plus:free": dict(input=1)})))
         self.assertFalse(X.XKIRO.free_now(alias, fetch=lambda: {"data": []}))       # gone from the list
         self.assertFalse(X.XKIRO.free_now(alias, fetch=lambda: 1 / 0))              # list unreadable
 
@@ -53,7 +53,7 @@ class XkiroModelTests(unittest.TestCase):
 
     def test_every_xkiro_profile_has_a_model_and_a_supported_effort(self):
         names = [n for n, p in D.PROFILES.items() if p.get("provider") == "xkiro"]
-        self.assertEqual(len(names), 4)
+        self.assertEqual(len(names), 3)
         for name in names:
             prof = D.PROFILES[name]
             model = X.MODELS[prof["model"]]
@@ -78,7 +78,7 @@ class XkiroRunTests(unittest.TestCase):
         (self.td / "brief.md").write_text("Do the thing.", encoding="utf-8")
 
     def run_job(self, **kw):
-        args = dict(profile="xkiro-deepseek-flash", prompt_file=str(self.td / "brief.md"), cwd=str(self.td), mode="read",
+        args = dict(profile="xkiro-qwen-max", prompt_file=str(self.td / "brief.md"), cwd=str(self.td), mode="read",
                     preamble=[], effort=None, add_dir=[], resume=None, wait=0, max_minutes=30, approved=None,
                     max_usd=None, max_tokens=None, name="Triage", after=None, after_ok=False)
         args.update(kw)
@@ -104,8 +104,8 @@ class XkiroRunTests(unittest.TestCase):
         self.assertEqual(self.run_job(max_tokens=500000)[1]["max_tokens"], 500000)
 
     def test_refusals(self):
-        self.listing = lambda: model_list(**{"deepseek/deepseek-v4.1-flash-free": dict(output=0.6)})
-        self.assertIn("not show deepseek/deepseek-v4.1-flash-free as free", self.refused())
+        self.listing = lambda: model_list(**{"qwen/qwen3.8-max:free": dict(output=0.6)})
+        self.assertIn("not show qwen/qwen3.8-max:free as free", self.refused())
         self.listing = model_list
         self.assertIn("do not apply to xKiro", self.refused(max_usd=1.0))
         self.assertIn("only to xKiro profiles", self.refused(profile="nous-glm53", max_tokens=100))

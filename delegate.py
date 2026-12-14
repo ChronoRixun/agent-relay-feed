@@ -129,10 +129,8 @@ PROFILES = {
                                       label="Gemini 4 Hydrogen high (Nous)"),
     # Free models from xKiro, run by the Kimi CLI like the Nous ones (see xkiro.py). They use xKiro's free-model
     # token quota and bonus tokens, not money; each job has a token cap, and a model no longer free is refused.
-    "xkiro-deepseek-flash": dict(backend="kimi", provider="xkiro", model="xkiro/deepseek-v4.1-flash-free",
-                                 effort="high", label="DeepSeek V4.1 Flash Free (xKiro)"),
-    "xkiro-glm53-flash": dict(backend="kimi", provider="xkiro", model="xkiro/glm-5.3-flash-free", effort="high",
-                              label="GLM 5.3 Flash Free (xKiro)"),
+    "xkiro-qwen-max": dict(backend="kimi", provider="xkiro", model="xkiro/qwen3.8-max-free", effort="on",
+                           label="Qwen3.8 Max Free (xKiro)"),
     "xkiro-qwen-coder": dict(backend="kimi", provider="xkiro", model="xkiro/qwen3-coder-plus-free", effort="default",
                              label="Qwen3 Coder Plus Free (xKiro)"),
     "xkiro-muse-ember": dict(backend="kimi", provider="xkiro", model="xkiro/muse-ember-1.1-free", effort="default",
@@ -157,6 +155,8 @@ RETIRED_PROFILES = {
     "nous-gemini-argon": "use nous-gemini-neon-high (or nous-gemini-neon-xhigh for the hardest reviews)",
     "gpt-terra-med": "use gpt-luna-med for routine work, or gpt-sol62-med for implementation",
     "gpt-terra-high": "use gpt-luna-high for routine work, or gpt-sol62-high for implementation",
+    "xkiro-deepseek-flash": "xKiro needs a paid plan for it after all; use nous-deepseek-flash, or xkiro-qwen-max for free",
+    "xkiro-glm53-flash": "xKiro needs a paid plan for it after all; use nous-glm53-flash, or xkiro-qwen-max for free",
 }
 
 HOME = Path.home()

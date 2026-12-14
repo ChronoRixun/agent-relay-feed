@@ -94,8 +94,7 @@ they run through the Kimi CLI exactly like the Nous models, each job in a Kimi h
 
 | Profile | Model | Good for |
 |---|---|---|
-| `xkiro-deepseek-flash` | DeepSeek V4.1 Flash Free | bulk and routine work at no cost |
-| `xkiro-glm53-flash` | Z.ai GLM 5.3 Flash Free | routine coding and chores at no cost |
+| `xkiro-qwen-max` | Qwen3.8 Max Free (thinking on) | routine and medium coding, second opinions |
 | `xkiro-qwen-coder` | Qwen3 Coder Plus Free | implementation, scripts and tests (1M-token context) |
 | `xkiro-muse-ember` | Meta Muse Ember 1.1 Free | a family not otherwise used, on trial |
 
@@ -105,7 +104,9 @@ job has a token cap, `xkiro_max_tokens_per_job` (default 3,000,000, counting pro
 unless `run --max-tokens N` sets another; it is checked every 5 seconds like the Nous cap. Before a job is made, `run`
 reads xKiro's public model list and refuses the job unless the model is listed there at $0, so a model that stops
 being free never runs up a charge. Finished jobs go into `xkiro-ledger.jsonl`, and `board` and the digest show the
-month's tokens (`XKIRO: 2.4M tokens this month on free models`). xKiro forwards prompts to each model's own provider;
+month's tokens (`XKIRO: 2.4M tokens this month on free models`). Only models whose id ends in `:free` work on xKiro's
+Free plan: those ending in `-free` (DeepSeek V4.1 Flash, GLM 5.3 Flash) answered 403 "subscription plan only" although
+the list marks them free, so `xkiro-deepseek-flash` and `xkiro-glm53-flash` were retired. xKiro forwards prompts to each model's own provider;
 read its terms before sending private work.
 
 ## Claude via prepaid API credits
