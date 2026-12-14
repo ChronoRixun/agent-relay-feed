@@ -2590,6 +2590,13 @@ def cmd_lease(args):
         reason = got["reason"]
         if got.get("unknown") or time.time() - since >= wait_s:
             break
+        long_wait = quiet_minutes_left(reason)
+        if is_job and long_wait and CONFIG["lease_long_wait_minutes"] and long_wait > CONFIG["lease_long_wait_minutes"]:
+            # a worker would otherwise keep asking (and spending) for as long as the window lasts
+            out(f"NOT YET: {reason}. That is about {long_wait} minutes, too long to wait. Do not ask for {resource} "
+                f"again in this job: finish everything that does not need it, then end your report with this step "
+                f"listed as NOT RUN (waiting for {resource}, about {long_wait} min) so your supervisor can run it later.")
+            return
         time.sleep(min(ASK_POLL_S, max(0.05, wait_s)))
     window = re.match(r"a quiet window is held by ([\w.-]+)", str(reason or ""))
     if window and not is_job:   # printed first: scripts read the last line (`lease ... | tail -1`)
@@ -2610,6 +2617,12 @@ def partial_hold_note(resource, held, is_job):
     return (f"NOTE: you hold {held} of {total} {resource} slots, so others can still use {resource} meanwhile. "
             f"To keep the machine still for a measurement, take a quiet window instead: lease --as <name> quiet "
             f"--max-minutes M")
+
+
+def quiet_minutes_left(reason):
+    """Minutes until the quiet window named in a lease's NOT YET reason ends, or None for any other reason."""
+    m = re.search(r"a quiet window is held by [\w.-]+ for (\d+) more minute", str(reason or ""))
+    return int(m.group(1)) if m else None
 
 
 def lease_quiet(args, holder, is_job, wait_s):
@@ -2897,7 +2910,43 @@ def slot_lines(now=None):
     return lines
 
 
-def cmd_slots(_args):
+def slots_data(now=None):
+    """Everything `slots` shows, as data for scripts: who holds and who waits for each resource, quiet windows,
+    warnings. Holders and waiters are separate lists, so nobody has to tell them apart in the text."""
+    now = time.time() if now is None else now
+    settled = settle_slots()
+    stage = {}
+
+    def doing(holder):
+        if holder not in stage:
+            jd = _worker_job(holder)
+            stage[holder] = phase_info(jd)["phase"] if jd is not None else None
+        return stage[holder]
+
+    quiet = [dict(holder=q["holder"], kinds=list(q["kinds"]), granted=bool(q["granted"]), minutes=q.get("minutes"),
+                  since=q.get("since"), until=q.get("until") if q["granted"] else None,
+                  waiting_on=q.get("waiting_on") or {}) for q in quiet_rows(now)]
+    resources = []
+    for r in leases.snapshot(DELEGATE_ROOT, CONFIG["resources"], job_running, now):
+        last = r.get("restored") or {}
+        resources.append(dict(
+            name=r["name"], slots=r["slots"], free=r["slots"] - len(r["held"]),
+            held=[dict(slot=h.get("slot"), holder=h.get("holder"), since=h.get("since"), value=h.get("value"),
+                       stage=doing(h.get("holder"))) for h in r["held"]],
+            waiting=[dict(holder=w.get("holder"), since=w.get("since")) for w in r["waiting"]],
+            closed_for_owner=owner_programs((CONFIG["resources"].get(r["name"]) or {}).get("yield_to")),
+            shared_state_saved=r.get("baseline"),
+            last_restore=dict(at=last.get("restored"), ok=last.get("ok"), changes=last.get("changes"),
+                              error=last.get("error")) if last else None))
+    warning = unleased_warning()
+    return dict(now=now, quiet=quiet, resources=resources,
+                warnings=[l.strip() for l in (warning or "").splitlines() if l.strip()], settled=settled)
+
+
+def cmd_slots(args):
+    if getattr(args, "json", False):
+        out(json.dumps(slots_data(), indent=2))
+        return
     if not CONFIG["resources"]:
         out("No resources are configured (config key `resources`).")
         return
@@ -3766,7 +3815,9 @@ def main():
     sv.add_argument("--force", action="store_true", help="replace a file that already exists")
     sv.set_defaults(fn=cmd_save)
 
-    sub.add_parser("slots", help="show shared resources and who holds them").set_defaults(fn=cmd_slots)
+    sl = sub.add_parser("slots", help="show shared resources and who holds them")
+    sl.add_argument("--json", action="store_true", help="print it as JSON for scripts (holders and waiters apart)")
+    sl.set_defaults(fn=cmd_slots)
     ct = sub.add_parser("clean-tmp", help="delete a finished job's own temp folder (or every finished job's)")
     ct.add_argument("job", nargs="?")
     ct.add_argument("--finished", action="store_true", help="every finished job's temp folder")

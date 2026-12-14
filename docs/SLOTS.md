@@ -44,6 +44,10 @@ python delegate.py release --job <job_id> build     # take a slot back by hand
 refused and is still asking (`build 1/1: job-a (35m, running tests) | 2 WAITING: job-b (12m), reviewer (3m)`), so a
 long holder, and what it is doing with the slot, is easy to spot.
 
+A script that needs to know who holds what reads `python delegate.py slots --json`: each resource lists its holders
+(`held`) and the holders waiting for it (`waiting`) apart, with times and stages, plus the quiet windows and warnings.
+Do not parse the text of `slots`, where holders and waiters share one line.
+
 From a script, `lease` waits up to `--wait` seconds and then prints `GRANTED` or `NOT YET`; it exits 0 either way, so
 check the text. To run one step after another without polling for processes:
 
@@ -97,6 +101,11 @@ Mark the resources it takes by default with `"quiet": true` in their config (`"b
   slot, so the lease is granted at once, and releasing one resource gives back only what it leased itself, never the
   slots that came with the window. Leasing under another name waits like everyone else; the reply names the holder to
   use instead.
+- A worker whose lease is held back by it for longer than `lease_long_wait_minutes` (20 by default) is answered at
+  once instead of waiting: `NOT YET: ... That is about 85 minutes, too long to wait. Do not ask for build again in
+  this job: finish everything that does not need it, then end your report with this step listed as NOT RUN ...`.
+  Otherwise a worker keeps asking, and paying for each turn, for as long as the window lasts. Named holders such as
+  scripts wait as before. `0` turns it off.
 - While it is held, new Codex jobs wait in the queue and start when it ends (`run --ignore-quiet` starts one anyway;
   the holder's own jobs are not held back). `board` lists them as `behind the quiet window of <holder>`.
 

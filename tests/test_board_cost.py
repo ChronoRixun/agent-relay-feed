@@ -336,6 +336,58 @@ class QuietHolderScriptTests(unittest.TestCase):
             self.assertTrue(lines[-1].startswith("GRANTED"))
 
 
+class SlotsForScriptsTests(unittest.TestCase):
+    def setUp(self):
+        self._td = temporary_directory()
+        self.td = Path(self._td.__enter__())
+        self.addCleanup(self._td.__exit__, None, None, None)
+        for p in (patch.multiple(D, DELEGATE_ROOT=self.td, JOBS_ROOT=self.td / "jobs", AGENTS_ROOT=self.td / "agents",
+                                 owner_programs=lambda names: [], ASK_POLL_S=0.05),
+                  patch.dict(D.CONFIG, resources=dict(build=dict(slots=1, quiet=True), desktop=dict(slots=1)),
+                             compiler_processes=[], lease_long_wait_minutes=20)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def lease(self, holder, resource, job=None, **kw):
+        args = dict(job=job, holder=None if job else holder, wait=0, count=1, max_minutes=None, kinds=None,
+                    resource=resource)
+        args.update(kw)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            D.cmd_lease(SimpleNamespace(**args))
+        return out.getvalue()
+
+    def test_json_keeps_holders_and_waiters_apart(self):
+        self.lease("first", "build")
+        self.lease("second", "build")                       # refused: now waiting
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            D.cmd_slots(SimpleNamespace(json=True))
+        data = json.loads(out.getvalue())
+        build = next(r for r in data["resources"] if r["name"] == "build")
+        self.assertEqual([h["holder"] for h in build["held"]], ["first"])
+        self.assertEqual([w["holder"] for w in build["waiting"]], ["second"])
+        self.assertEqual(build["free"], 0)
+        self.assertEqual(data["quiet"], [])
+
+    def test_a_worker_behind_a_long_quiet_window_is_told_to_stop_asking(self):
+        make_job(self.td, "job-w")
+        self.lease("timing", "quiet", max_minutes=90)
+        started = time.time()
+        reply = self.lease(None, "build", job="job-w", wait=30)
+        self.assertLess(time.time() - started, 5)               # answered at once, not after the wait
+        self.assertIn("too long to wait", reply)
+        self.assertIn("NOT RUN", reply)
+        # a short window, or a named holder such as a script, waits as before
+        self.assertNotIn("too long", self.lease("script", "build", wait=0.2))
+        with contextlib.redirect_stdout(io.StringIO()):
+            D.cmd_release(SimpleNamespace(job=None, holder="timing", resource="quiet"))
+        self.lease("timing", "quiet", max_minutes=10)
+        self.assertNotIn("too long", self.lease(None, "build", job="job-w", wait=0.2))
+        self.assertEqual(D.quiet_minutes_left("a quiet window is held by t for 42 more minutes"), 42)
+        self.assertIsNone(D.quiet_minutes_left("every slot is taken"))
+
+
 class CleanTempTests(unittest.TestCase):
     def test_a_finished_jobs_temp_goes_and_what_a_link_points_to_stays(self):
         with temporary_directory() as td, patch.multiple(D, JOBS_ROOT=Path(td) / "jobs", DELEGATE_ROOT=Path(td)):

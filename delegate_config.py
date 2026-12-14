@@ -26,7 +26,7 @@ DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 detach_via_wmi=True,
                 # After a job, flag commands that usually need the owner's say-so (see results.guard).
                 # Extra rules: [{"pattern": "<regex>", "text": "<what it means>"}].
-                guard_enabled=True, guard_block=True, guard_patterns=[],
+                lease_long_wait_minutes=20, guard_enabled=True, guard_block=True, guard_patterns=[],
                 # Compiler programs: `board` and `slots` warn when one runs while nobody holds the
                 # `build` resource (only when a resource of that name is configured).
                 compiler_processes=["cc1plus", "cl", "ninja", "make", "msbuild"],
@@ -119,6 +119,8 @@ def _valid(key, value):
         return isinstance(value, list) and all(isinstance(g, dict) and isinstance(g.get("pattern"), str) and g["pattern"]
                                                and isinstance(g.get("text"), str) and g["text"] for g in value)
     if key == "claude_api_monthly_usd":
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    if key == "lease_long_wait_minutes":
         return type(value) in (int, float) and math.isfinite(value) and value >= 0
     if key == "checkpoint_minutes":
         return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 120
