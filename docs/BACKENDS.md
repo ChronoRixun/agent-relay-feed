@@ -94,8 +94,7 @@ they run through the Kimi CLI exactly like the Nous models, each job in a Kimi h
 
 | Profile | Model | Good for |
 |---|---|---|
-| `xkiro-qwen-max` | Qwen3.8 Max Free (thinking on) | routine and medium coding, second opinions |
-| `xkiro-qwen-coder` | Qwen3 Coder Plus Free | implementation, scripts and tests (1M-token context) |
+| `xkiro-qwen-max` | Qwen3.7 Max Free | routine and medium coding, second opinions |
 | `xkiro-muse-ember` | Meta Muse Ember 1.1 Free | a family not otherwise used, on trial |
 
 Put your xKiro API key alone in `~/.claude/delegate/xkiro-api-key.txt` (`xkiro_api_key_file`). Free models cost no
@@ -106,7 +105,10 @@ reads xKiro's public model list and refuses the job unless the model is listed t
 being free never runs up a charge. Finished jobs go into `xkiro-ledger.jsonl`, and `board` and the digest show the
 month's tokens (`XKIRO: 2.4M tokens this month on free models`). Only models whose id ends in `:free` work on xKiro's
 Free plan: those ending in `-free` (DeepSeek V4.1 Flash, GLM 5.3 Flash) answered 403 "subscription plan only" although
-the list marks them free, so `xkiro-deepseek-flash` and `xkiro-glm53-flash` were retired. xKiro forwards prompts to each model's own provider;
+the list marks them free, so `xkiro-deepseek-flash` and `xkiro-glm53-flash` were retired. Some `:free` models fail on real jobs anyway: with the
+bridge's prompts xKiro turned every tool call of Qwen3.8 Max and Qwen3 Coder Plus into a reply saying it could not run
+them, so `xkiro-qwen-coder` was retired and `xkiro-qwen-max` runs Qwen3.7 Max, which made clean calls. Try a new
+xKiro model on a real tool-using job before relying on it: a short test prompt can pass where a real one fails. xKiro forwards prompts to each model's own provider;
 read its terms before sending private work.
 
 ## Claude via prepaid API credits

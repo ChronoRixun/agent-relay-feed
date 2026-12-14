@@ -20,10 +20,11 @@ LEDGER = "xkiro-ledger.jsonl"
 # GLM 5.3 Flash, MiniMax M3.1 Flash) answered 403 "available with a subscription plan only" on the Free plan, even
 # though the list marks them free, while every `:free` model answered.
 MODELS = {
-    "xkiro/qwen3.8-max-free": dict(id="qwen/qwen3.8-max:free", free=True, efforts=["off", "on"],
+    # Thinking off. On 2026-12-14, with the bridge's real prompts, xKiro turned every tool call of Qwen3.8 Max and
+    # Qwen3 Coder Plus into a reply saying it could not run them ("timeout": expected integer, got string), with or
+    # without thinking; Qwen3.7 Max and Muse Ember made clean calls on the same request every time.
+    "xkiro/qwen3.7-max-free": dict(id="qwen/qwen3.7-max:free", free=True, efforts=[],
                                    context=1000000, prices=(0.0, 0.0, 0.0)),
-    "xkiro/qwen3-coder-plus-free": dict(id="qwen/qwen3-coder-plus:free", free=True, efforts=[],
-                                        prices=(0.0, 0.0, 0.0)),
     "xkiro/muse-ember-1.1-free": dict(id="meta/muse-ember-1.1:free", free=True, efforts=[],
                                       prices=(0.0, 0.0, 0.0)),
 }

@@ -30,16 +30,16 @@ def model_list(**prices):
 
 class XkiroModelTests(unittest.TestCase):
     def test_prices_are_read_per_token(self):
-        got = X.XKIRO.live_prices({"qwen/qwen3.8-max:free"},
-                                  fetch=lambda: model_list(**{"qwen/qwen3.8-max:free":
+        got = X.XKIRO.live_prices({"qwen/qwen3.7-max:free"},
+                                  fetch=lambda: model_list(**{"qwen/qwen3.7-max:free":
                                                               dict(input=2, output=10, cache_read=0.1)}))
-        for have, want in zip(got["qwen/qwen3.8-max:free"], (2e-6, 1e-7, 1e-5)):
+        for have, want in zip(got["qwen/qwen3.7-max:free"], (2e-6, 1e-7, 1e-5)):
             self.assertAlmostEqual(have, want, places=15)
 
     def test_free_only_while_the_list_says_so(self):
-        alias = "xkiro/qwen3-coder-plus-free"
+        alias = "xkiro/qwen3.7-max-free"
         self.assertTrue(X.XKIRO.free_now(alias, fetch=model_list))
-        self.assertFalse(X.XKIRO.free_now(alias, fetch=lambda: model_list(**{"qwen/qwen3-coder-plus:free": dict(input=1)})))
+        self.assertFalse(X.XKIRO.free_now(alias, fetch=lambda: model_list(**{"qwen/qwen3.7-max:free": dict(input=1)})))
         self.assertFalse(X.XKIRO.free_now(alias, fetch=lambda: {"data": []}))       # gone from the list
         self.assertFalse(X.XKIRO.free_now(alias, fetch=lambda: 1 / 0))              # list unreadable
 
@@ -53,7 +53,7 @@ class XkiroModelTests(unittest.TestCase):
 
     def test_every_xkiro_profile_has_a_model_and_a_supported_effort(self):
         names = [n for n, p in D.PROFILES.items() if p.get("provider") == "xkiro"]
-        self.assertEqual(len(names), 3)
+        self.assertEqual(len(names), 2)
         for name in names:
             prof = D.PROFILES[name]
             model = X.MODELS[prof["model"]]
@@ -104,8 +104,8 @@ class XkiroRunTests(unittest.TestCase):
         self.assertEqual(self.run_job(max_tokens=500000)[1]["max_tokens"], 500000)
 
     def test_refusals(self):
-        self.listing = lambda: model_list(**{"qwen/qwen3.8-max:free": dict(output=0.6)})
-        self.assertIn("not show qwen/qwen3.8-max:free as free", self.refused())
+        self.listing = lambda: model_list(**{"qwen/qwen3.7-max:free": dict(output=0.6)})
+        self.assertIn("not show qwen/qwen3.7-max:free as free", self.refused())
         self.listing = model_list
         self.assertIn("do not apply to xKiro", self.refused(max_usd=1.0))
         self.assertIn("only to xKiro profiles", self.refused(profile="nous-glm53", max_tokens=100))

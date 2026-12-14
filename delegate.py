@@ -129,10 +129,8 @@ PROFILES = {
                                       label="Gemini 4 Hydrogen high (Nous)"),
     # Free models from xKiro, run by the Kimi CLI like the Nous ones (see xkiro.py). They use xKiro's free-model
     # token quota and bonus tokens, not money; each job has a token cap, and a model no longer free is refused.
-    "xkiro-qwen-max": dict(backend="kimi", provider="xkiro", model="xkiro/qwen3.8-max-free", effort="on",
-                           label="Qwen3.8 Max Free (xKiro)"),
-    "xkiro-qwen-coder": dict(backend="kimi", provider="xkiro", model="xkiro/qwen3-coder-plus-free", effort="default",
-                             label="Qwen3 Coder Plus Free (xKiro)"),
+    "xkiro-qwen-max": dict(backend="kimi", provider="xkiro", model="xkiro/qwen3.7-max-free", effort="default",
+                           label="Qwen3.7 Max Free (xKiro)"),
     "xkiro-muse-ember": dict(backend="kimi", provider="xkiro", model="xkiro/muse-ember-1.1-free", effort="default",
                              label="Muse Ember 1.1 Free (xKiro)"),
     # Google Antigravity models, run by the Antigravity CLI (agy) on the owner's Google account. `plan` says which
@@ -157,6 +155,7 @@ RETIRED_PROFILES = {
     "gpt-terra-high": "use gpt-luna-high for routine work, or gpt-sol62-high for implementation",
     "xkiro-deepseek-flash": "xKiro needs a paid plan for it after all; use nous-deepseek-flash, or xkiro-qwen-max for free",
     "xkiro-glm53-flash": "xKiro needs a paid plan for it after all; use nous-glm53-flash, or xkiro-qwen-max for free",
+    "xkiro-qwen-coder": "xKiro breaks its tool calls on real jobs; use xkiro-qwen-max or xkiro-muse-ember for free",
 }
 
 HOME = Path.home()

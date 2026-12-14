@@ -94,11 +94,8 @@ SPECS = [
                "opinions that need more care than the medium variant."),
     # Free models from xKiro, run by the Kimi CLI: no money, a per-job token cap
     dict(name="xkiro-qwen-max", profile="xkiro-qwen-max",
-         about="Qwen3.8 Max, free on xKiro: Alibaba's previous flagship, with thinking on, at no cost; routine and "
-               "medium coding, chores and second opinions without spending credits."),
-    dict(name="xkiro-qwen-coder", profile="xkiro-qwen-coder",
-         about="Qwen3 Coder Plus, free on xKiro: Alibaba's coding model with a 1M-token context; implementation "
-               "work, scripts and tests where a cheap coder will do."),
+         about="Qwen3.7 Max, free on xKiro: an earlier Qwen flagship, at no cost; routine and medium coding, chores "
+               "and second opinions without spending credits."),
     dict(name="xkiro-muse-ember", profile="xkiro-muse-ember",
          about="Meta Muse Ember 1.1, free on xKiro: a model family not otherwise used here, on trial; second "
                "opinions and small tasks until it has proven itself."),
