@@ -55,87 +55,128 @@ MODELS = {
 }
 
 
-def key_path(config):
-    return Path(os.path.expandvars(config["nous_api_key_file"])).expanduser()
+def _nous_price(p):
+    """(prompt, cache read, completion) USD per token from a Nous Portal pricing entry (strings, per token)."""
+    prompt, completion = float(p["prompt"]), float(p["completion"])
+    return prompt, float(p.get("input_cache_read", prompt)), completion
 
 
-def read_key(config):
-    try:
-        key = key_path(config).read_text(encoding="utf-8-sig").strip()
-    except (OSError, UnicodeError):
-        raise RuntimeError(f"Nous Portal key file missing or unreadable: put your API key in {key_path(config)} "
-                           "(config key nous_api_key_file)") from None
-    if not key or any(c.isspace() for c in key):
-        raise RuntimeError(f"Nous Portal key file {key_path(config)} is empty or holds more than one word")
-    return key
+class Gateway:
+    """An OpenAI-compatible model gateway run through the Kimi CLI: Nous Portal here, xKiro in xkiro.py. Each has
+    its own key file and environment variable, its Kimi model aliases, a public model list with prices, and a
+    spend ledger."""
+
+    def __init__(self, name, label, base_url, key_env, key_config, ledger, models, parse_price, token_cap_config=None):
+        self.name, self.label, self.base_url, self.key_env = name, label, base_url, key_env
+        self.key_config, self.ledger, self.models, self.parse_price = key_config, ledger, models, parse_price
+        self.token_cap_config = token_cap_config      # config key of a per-job token cap, if the gateway has one
+        self.lookup = self.live_prices                # how free_now and prices_for read the live list
+
+    def key_path(self, config):
+        return Path(os.path.expandvars(config[self.key_config])).expanduser()
+
+    def read_key(self, config):
+        try:
+            key = self.key_path(config).read_text(encoding="utf-8-sig").strip()
+        except (OSError, UnicodeError):
+            raise RuntimeError(f"{self.label} key file missing or unreadable: put your API key in "
+                               f"{self.key_path(config)} (config key {self.key_config})") from None
+        if not key or any(c.isspace() for c in key):
+            raise RuntimeError(f"{self.label} key file {self.key_path(config)} is empty or holds more than one word")
+        return key
+
+    def config_toml(self, hook_command=None):
+        """The Kimi config of one of this gateway's jobs. `hook_command` runs before each tool call and may refuse
+        it (the bridge's pre-run guard, preguard.py)."""
+        lines = [f'# Written by agent-relay-feed ({self.name}) for {self.label} jobs. Rewritten before every job:',
+                 f'# edits here are lost. The API key is read from the {self.key_env} environment variable.',
+                 f'default_model = "{next(iter(self.models))}"', 'default_permission_mode = "yolo"', '',
+                 f'[providers.{self.name}]', 'type = "openai"', f'base_url = "{self.base_url}"',
+                 f'api_key_env = "{self.key_env}"', '']
+        for alias, m in self.models.items():
+            lines += [f'[models."{alias}"]', f'provider = "{self.name}"', f'model = "{m["id"]}"',
+                      f'max_context_size = {m.get("context", 1048576)}',
+                      'capabilities = [ ' + ", ".join(f'"{c}"' for c in (["thinking", "tool_use"] if m["efforts"] else ["tool_use"])) + ' ]']
+            if m["efforts"]:
+                lines += ['support_efforts = [ ' + ", ".join(f'"{e}"' for e in m["efforts"]) + ' ]',
+                          f'default_effort = "{m["efforts"][min(1, len(m["efforts"]) - 1)]}"']
+            lines.append('')
+        if hook_command:
+            quoted = f"'{hook_command}'" if "'" not in hook_command and "\n" not in hook_command else json.dumps(hook_command)
+            lines += ['[[hooks]]', 'event = "PreToolUse"', f'command = {quoted}', 'timeout = 30', '']
+        return "\n".join(lines)
+
+    def prepare_home(self, folder, hook_command=None):
+        """Create a job's Kimi home and (re)write its config. Each job (and its follow-ups) has its own
+        home, so every session recorded there is that job's and its spend can be counted exactly."""
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "config.toml").write_text(self.config_toml(hook_command), encoding="utf-8")
+        return folder
+
+    def live_prices(self, model_ids, fetch=None, timeout=15):
+        """{model id: (prompt, cache read, completion) USD per token} from the gateway's public model list."""
+        try:
+            if fetch is None:
+                with urllib.request.urlopen(self.base_url + "/models", timeout=timeout) as r:
+                    data = json.loads(r.read().decode("utf-8"))
+            else:
+                data = fetch()
+        except Exception:
+            return {}
+        out = {}
+        for m in (data.get("data") if isinstance(data, dict) else data) or []:
+            if isinstance(m, dict) and m.get("id") in model_ids:
+                try:
+                    prices = tuple(float(v) for v in self.parse_price(m.get("pricing") or {}))
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if len(prices) == 3 and all(math.isfinite(v) and v >= 0 for v in prices):
+                    out[m["id"]] = prices
+        return out
+
+    def free_now(self, alias, fetch=None):
+        """Whether a model marked free costs nothing right now, by the gateway's live price list.
+        Unknown (the list cannot be read, or the model is gone from it) counts as not free."""
+        m = self.models.get(alias) or {}
+        if not m.get("free"):
+            return False
+        live = self.lookup({m["id"]}, fetch).get(m["id"])
+        return live is not None and not any(live)
+
+    def prices_for(self, alias, fetch=None):
+        m = self.models[alias]
+        return list(self.lookup({m["id"]}, fetch).get(m["id"]) or m["prices"])
+
+    def append_ledger(self, root, jd, meta, status):
+        entry = dict(job_id=jd.name, agent=meta["profile"], model=self.models.get(meta["model"], {}).get("id", meta["model"]),
+                     start=status.get("started", meta.get("created")), end=status.get("finished"),
+                     total_cost_usd=status.get("total_cost_usd"), tokens=status.get("usage"), status=status.get("state"))
+        root.mkdir(parents=True, exist_ok=True)
+        with open(root / self.ledger, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+
+    def month_spend(self, root, now=None):
+        return month_totals(Path(root) / self.ledger, now)["usd"]
+
+    def month_tokens(self, root, now=None):
+        return month_totals(Path(root) / self.ledger, now)["tokens"]
 
 
-def config_toml(hook_command=None):
-    """The Kimi config of a Nous job. `hook_command` runs before each tool call and may refuse it (the bridge's
-    pre-run guard, preguard.py)."""
-    lines = ['# Written by agent-relay-feed (nous.py) for Nous Portal jobs. Rewritten before every job:',
-             '# edits here are lost. The API key is read from the NOUS_API_KEY environment variable.',
-             f'default_model = "{next(iter(MODELS))}"', 'default_permission_mode = "yolo"', '',
-             '[providers.nous]', 'type = "openai"', f'base_url = "{BASE_URL}"', f'api_key_env = "{KEY_ENV}"', '']
-    for alias, m in MODELS.items():
-        lines += [f'[models."{alias}"]', 'provider = "nous"', f'model = "{m["id"]}"', f'max_context_size = {m.get("context", 1048576)}',
-                  'capabilities = [ ' + ", ".join(f'"{c}"' for c in (["thinking", "tool_use"] if m["efforts"] else ["tool_use"])) + ' ]']
-        if m["efforts"]:
-            lines += ['support_efforts = [ ' + ", ".join(f'"{e}"' for e in m["efforts"]) + ' ]',
-                      f'default_effort = "{m["efforts"][min(1, len(m["efforts"]) - 1)]}"']
-        lines.append('')
-    if hook_command:
-        quoted = f"'{hook_command}'" if "'" not in hook_command and "\n" not in hook_command else json.dumps(hook_command)
-        lines += ['[[hooks]]', 'event = "PreToolUse"', f'command = {quoted}', 'timeout = 30', '']
-    return "\n".join(lines)
+NOUS = Gateway("nous", "Nous Portal", BASE_URL, KEY_ENV, "nous_api_key_file", LEDGER, MODELS, _nous_price)
 
-
-def prepare_home(folder, hook_command=None):
-    """Create a job's Kimi home and (re)write its config. Each job (and its follow-ups) has its own
-    home, so every session recorded there is that job's and its spend can be counted exactly."""
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "config.toml").write_text(config_toml(hook_command), encoding="utf-8")
-    return folder
-
-
-def live_prices(model_ids, fetch=None, timeout=15):
-    """{model id: (prompt, cache read, completion) USD per token} from the Portal's public model list."""
-    try:
-        if fetch is None:
-            with urllib.request.urlopen(BASE_URL + "/models", timeout=timeout) as r:
-                data = json.loads(r.read().decode("utf-8"))
-        else:
-            data = fetch()
-    except Exception:
-        return {}
-    out = {}
-    for m in (data.get("data") if isinstance(data, dict) else data) or []:
-        if isinstance(m, dict) and m.get("id") in model_ids:
-            p = m.get("pricing") or {}
-            try:
-                prompt, completion = float(p["prompt"]), float(p["completion"])
-                cached = float(p.get("input_cache_read", prompt))
-            except (KeyError, TypeError, ValueError):
-                continue
-            if all(math.isfinite(v) and v >= 0 for v in (prompt, cached, completion)):
-                out[m["id"]] = (prompt, cached, completion)
-    return out
+# the Nous names other modules and tests have always used
+key_path, read_key, config_toml, prepare_home = NOUS.key_path, NOUS.read_key, NOUS.config_toml, NOUS.prepare_home
+live_prices, append_ledger = NOUS.live_prices, NOUS.append_ledger
+NOUS.lookup = lambda ids, fetch=None: live_prices(ids, fetch)     # read through the module name, so it can be patched
 
 
 def free_now(alias, fetch=None):
-    """Whether a model marked free costs nothing right now, by the Portal's live price list.
-    Unknown (the list cannot be read, or the model is gone from it) counts as not free."""
-    m = MODELS.get(alias) or {}
-    if not m.get("free"):
-        return False
-    live = live_prices({m["id"]}, fetch).get(m["id"])
-    return live is not None and not any(live)
+    return NOUS.free_now(alias, fetch)
 
 
 def prices_for(alias, fetch=None):
-    m = MODELS[alias]
-    return list(live_prices({m["id"]}, fetch).get(m["id"]) or m["prices"])
+    return NOUS.prices_for(alias, fetch)
 
 
 def wire_files(kimi_home):
@@ -206,28 +247,28 @@ def cost(tokens, prices):
                  + tokens["output"] * completion, 6)
 
 
-def append_ledger(root, jd, meta, status):
-    entry = dict(job_id=jd.name, agent=meta["profile"], model=MODELS.get(meta["model"], {}).get("id", meta["model"]),
-                 start=status.get("started", meta.get("created")), end=status.get("finished"),
-                 total_cost_usd=status.get("total_cost_usd"), tokens=status.get("usage"), status=status.get("state"))
-    root.mkdir(parents=True, exist_ok=True)
-    with open(root / LEDGER, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry) + "\n")
-
-
-def month_spend(root, now=None):
+def month_totals(path, now=None):
+    """{"usd": spend, "tokens": tokens used} of a ledger's entries that ended this calendar month."""
     now = time.time() if now is None else now
-    month, total = time.strftime("%Y-%m", time.localtime(now)), 0.0
+    month, usd, tokens = time.strftime("%Y-%m", time.localtime(now)), 0.0, 0
     try:
-        with open(Path(root) / LEDGER, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             for line in f:
                 try:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                when, usd = e.get("end") or e.get("start"), e.get("total_cost_usd")
-                if when and type(usd) in (int, float) and time.strftime("%Y-%m", time.localtime(when)) == month:
-                    total += usd
+                when = e.get("end") or e.get("start")
+                if not (when and time.strftime("%Y-%m", time.localtime(when)) == month):
+                    continue
+                if type(e.get("total_cost_usd")) in (int, float):
+                    usd += e["total_cost_usd"]
+                t = e.get("tokens") if isinstance(e.get("tokens"), dict) else {}
+                tokens += sum(int(t.get(k) or 0) for k in ("input_tokens", "cached_input_tokens", "output_tokens"))
     except OSError:
         pass
-    return round(total, 4)
+    return dict(usd=round(usd, 4), tokens=tokens)
+
+
+def month_spend(root, now=None):
+    return NOUS.month_spend(root, now)

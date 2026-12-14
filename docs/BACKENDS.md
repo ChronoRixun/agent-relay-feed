@@ -5,7 +5,7 @@
 A *profile* names a backend, a model, an effort and a label. `python delegate.py profiles` lists them and shows whether
 each backend's CLI was found. You only need the backends you use.
 
-- [Codex](#codex) · [Kimi](#kimi) · [Nous Portal](#models-from-nous-portal) ·
+- [Codex](#codex) · [Kimi](#kimi) · [Nous Portal](#models-from-nous-portal) · [xKiro](#free-models-from-xkiro) ·
   [Claude API credits](#claude-via-prepaid-api-credits) · [Google Antigravity](#google-antigravity) ·
   [Access modes](#access-modes) ·
   [The relay agents](#the-relay-agents) · [Adding a profile](#adding-a-profile)
@@ -86,6 +86,27 @@ including the cheaper cached-input price). A free promotion such as `nous-qwen-m
 its last model call. Finished jobs go into `nous-ledger.jsonl`, `board`, the feed and the digest show the month's
 total, and with `nous_monthly_usd` set, `run` refuses new Nous jobs once the month's spend reaches it. Like the other
 Kimi profiles, these run without a sandbox: `read` and `write` are instructions, not enforced limits.
+
+## Free models from xKiro
+
+[xKiro](https://xkiro.com) is another OpenAI-compatible gateway. Only models it offers free of charge have profiles;
+they run through the Kimi CLI exactly like the Nous models, each job in a Kimi home of its own with the pre-run guard.
+
+| Profile | Model | Good for |
+|---|---|---|
+| `xkiro-deepseek-flash` | DeepSeek V4.1 Flash Free | bulk and routine work at no cost |
+| `xkiro-glm53-flash` | Z.ai GLM 5.3 Flash Free | routine coding and chores at no cost |
+| `xkiro-qwen-coder` | Qwen3 Coder Plus Free | implementation, scripts and tests (1M-token context) |
+| `xkiro-muse-ember` | Meta Muse Ember 1.1 Free | a family not otherwise used, on trial |
+
+Put your xKiro API key alone in `~/.claude/delegate/xkiro-api-key.txt` (`xkiro_api_key_file`). Free models cost no
+money: they use the account's daily free-model token quota and then any bonus tokens. So instead of a spend cap each
+job has a token cap, `xkiro_max_tokens_per_job` (default 3,000,000, counting prompt, cached prompt and output tokens)
+unless `run --max-tokens N` sets another; it is checked every 5 seconds like the Nous cap. Before a job is made, `run`
+reads xKiro's public model list and refuses the job unless the model is listed there at $0, so a model that stops
+being free never runs up a charge. Finished jobs go into `xkiro-ledger.jsonl`, and `board` and the digest show the
+month's tokens (`XKIRO: 2.4M tokens this month on free models`). xKiro forwards prompts to each model's own provider;
+read its terms before sending private work.
 
 ## Claude via prepaid API credits
 

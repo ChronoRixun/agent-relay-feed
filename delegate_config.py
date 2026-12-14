@@ -21,6 +21,8 @@ DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 # Nous Portal models (see nous.py): key file, a monthly budget that stops new jobs once
                 # reached (0 = none), and the default spend cap of one job (run --max-usd overrides it).
                 nous_api_key_file="~/.claude/delegate/nous-api-key.txt", nous_monthly_usd=0, nous_max_usd_per_job=3.0,
+                # free xKiro models (see xkiro.py): key file and a per-job token cap
+                xkiro_api_key_file="~/.claude/delegate/xkiro-api-key.txt", xkiro_max_tokens_per_job=3000000,
                 # Windows: when the caller's job object refuses breakaway, start runners through WMI so
                 # they live outside it (and survive the caller's process tree being killed).
                 detach_via_wmi=True,
@@ -104,7 +106,9 @@ def _valid(key, value):
         return type(value) in (int, float) and math.isfinite(value) and value >= 0
     if key == "codex_sessions_root":
         return isinstance(value, str)
-    if key in ("claude_projects_root", "claude_api_key_file", "feed_host", "nous_api_key_file"):
+    if key == "xkiro_max_tokens_per_job":
+        return type(value) is int and value >= 0
+    if key in ("claude_projects_root", "claude_api_key_file", "feed_host", "nous_api_key_file", "xkiro_api_key_file"):
         return isinstance(value, str) and bool(value.strip())
     if key == "claude_api_mcp_servers":
         return isinstance(value, dict) and all(isinstance(k, str) and k and isinstance(v, dict)

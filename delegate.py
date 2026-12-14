@@ -46,6 +46,7 @@ from pathlib import Path
 
 import claude_api
 import nous
+import xkiro
 import leases
 import notify
 import results
@@ -126,6 +127,16 @@ PROFILES = {
                                      label="Gemini 4 Hydrogen medium (Nous)"),
     "nous-gemini-hydrogen-high": dict(backend="kimi", provider="nous", model="nous/gemini-4-hydrogen", effort="high",
                                       label="Gemini 4 Hydrogen high (Nous)"),
+    # Free models from xKiro, run by the Kimi CLI like the Nous ones (see xkiro.py). They use xKiro's free-model
+    # token quota and bonus tokens, not money; each job has a token cap, and a model no longer free is refused.
+    "xkiro-deepseek-flash": dict(backend="kimi", provider="xkiro", model="xkiro/deepseek-v4.1-flash-free",
+                                 effort="high", label="DeepSeek V4.1 Flash Free (xKiro)"),
+    "xkiro-glm53-flash": dict(backend="kimi", provider="xkiro", model="xkiro/glm-5.3-flash-free", effort="high",
+                              label="GLM 5.3 Flash Free (xKiro)"),
+    "xkiro-qwen-coder": dict(backend="kimi", provider="xkiro", model="xkiro/qwen3-coder-plus-free", effort="default",
+                             label="Qwen3 Coder Plus Free (xKiro)"),
+    "xkiro-muse-ember": dict(backend="kimi", provider="xkiro", model="xkiro/muse-ember-1.1-free", effort="default",
+                             label="Muse Ember 1.1 Free (xKiro)"),
     # Google Antigravity models, run by the Antigravity CLI (agy) on the owner's Google account. `plan` says which
     # Antigravity plan the model needs: the free plan has only Gemini 4 Hydrogen.
     "agy-hydrogen": dict(backend="agy", model="gemini-4-hydrogen-high", effort="high", plan="free",
@@ -281,6 +292,14 @@ def agent_paths(profile, job_id):
                 activity=base / "activity" / f"{job_id}.log",
                 report=base / "reports" / f"{job_id}.md",
                 latest=base / "latest-report.md")
+
+
+GATEWAYS = {"nous": nous.NOUS, "xkiro": xkiro.XKIRO}
+
+
+def gateway(meta):
+    """The OpenAI-compatible gateway (Nous Portal, xKiro) a profile or job's model comes from, or None."""
+    return GATEWAYS.get((meta or {}).get("provider"))
 
 
 def write_roots(jd, meta):
@@ -1188,12 +1207,12 @@ def finalize(jd, meta, status, state, rc, extra_errors=()):
     status.update(state=state, exit_code=rc, finished=time.time(),
                   session_id=session or status.get("session_id") or meta.get("resume_session"),
                   errors=errors[-5:])
-    if meta.get("provider") == "nous" and meta.get("kimi_home"):
+    if gateway(meta) and meta.get("kimi_home"):
         try:
             nous_spend(meta, status)
-            nous.append_ledger(DELEGATE_ROOT, jd, meta, status)
+            gateway(meta).append_ledger(DELEGATE_ROOT, jd, meta, status)
         except Exception as e:
-            errors.append(f"could not record Nous Portal spend: {e!r}")
+            errors.append(f"could not record {gateway(meta).label} spend: {e!r}")
             status["errors"] = errors[-5:]
     if meta["backend"] == "claude-api":
         try:
@@ -1250,10 +1269,10 @@ def finalize(jd, meta, status, state, rc, extra_errors=()):
 
 
 def nous_spend(meta, status, jd=None, meter=None):
-    """Measure a Nous job's spend so far from its Kimi session files; record it in the status."""
+    """Measure a gateway job's (Nous Portal, xKiro) spend so far from its Kimi session files; record it in the status."""
     seen = meter.read() if meter is not None else nous.usage(nous.wire_files(meta["kimi_home"]))
     tokens = nous.minus(seen, status.get("nous_baseline"))
-    usd = nous.cost(tokens, meta.get("prices") or nous.MODELS[meta["model"]]["prices"])
+    usd = nous.cost(tokens, meta.get("prices") or (gateway(meta) or nous.NOUS).models[meta["model"]]["prices"])
     status.update(total_cost_usd=usd, usage=dict(input_tokens=tokens["input"] + tokens["cache_write"],
                                                  cached_input_tokens=tokens["cached"], output_tokens=tokens["output"],
                                                  calls=tokens["calls"]))
@@ -1431,10 +1450,11 @@ def cmd_runner(args):
             stdin = open(jd / "agy-input.jsonl", "rb")
         else:
             cmd = build_kimi_cmd(meta, jd, prompt_text)
-            if meta.get("provider") == "nous":
-                env["KIMI_CODE_HOME"] = str(nous.prepare_home(meta["kimi_home"], pre_run_guard(jd, meta)))
-                env[nous.KEY_ENV] = nous.read_key(CONFIG)       # for the CLI process only
-                if meta["effort"] in nous.MODELS.get(meta["model"], {}).get("efforts", []):
+            gw = gateway(meta)
+            if gw:
+                env["KIMI_CODE_HOME"] = str(gw.prepare_home(meta["kimi_home"], pre_run_guard(jd, meta)))
+                env[gw.key_env] = gw.read_key(CONFIG)       # for the CLI process only
+                if meta["effort"] in gw.models.get(meta["model"], {}).get("efforts", []):
                     env["KIMI_MODEL_THINKING_EFFORT"] = meta["effort"]
                 status["nous_baseline"] = nous.usage(nous.wire_files(meta["kimi_home"]))
             else:
@@ -1463,7 +1483,7 @@ def cmd_runner(args):
             status["child_pid"] = proc.pid
             save_json(jd / "status.json", status)
             minder = Minder(jd, meta)
-            meter = nous.Meter(meta["kimi_home"]) if meta.get("provider") == "nous" else None
+            meter = nous.Meter(meta["kimi_home"]) if gateway(meta) else None
             next_spend = 0
             while True:
                 try:
@@ -1486,8 +1506,15 @@ def cmd_runner(args):
                     if nous_spend(meta, status, jd, meter) > (meta.get("max_usd") or float("inf")):
                         stop_worker()
                         rc, state = wait_bounded(proc), "failed"
-                        extra.append(f"stopped at the ${meta['max_usd']:g} spend cap (Nous Portal); "
+                        extra.append(f"stopped at the ${meta['max_usd']:g} spend cap ({gateway(meta).label}); "
                                      "raise it with --max-usd if the job needs more")
+                        break
+                    used = job_tokens(status)
+                    if meta.get("max_tokens") and used > meta["max_tokens"]:
+                        stop_worker()
+                        rc, state = wait_bounded(proc), "failed"
+                        extra.append(f"stopped at the {meta['max_tokens']:,} token cap ({gateway(meta).label}; "
+                                     f"{used:,} used); raise it with --max-tokens if the job needs more")
                         break
                 if minder.tick(waiting=bool(open_question(jd) or tail.wanted)) == "timeout":
                     stop_worker()
@@ -1567,6 +1594,9 @@ def report(jd):
     if meta.get("provider") == "nous":
         cap = f" (cap ${meta['max_usd']:g})" if meta.get("max_usd") else ""
         out(f"NOUS COST (USD): {st.get('total_cost_usd', 'unknown')}{cap}")
+    if meta.get("provider") == "xkiro":
+        cap = f" (cap {meta['max_tokens']:,})" if meta.get("max_tokens") else ""
+        out(f"XKIRO TOKENS: {job_tokens(st):,}{cap}, free model (no money)")
     if meta.get("backend") == "claude-api":
         out(f"API COST (USD): {st.get('total_cost_usd', 'unknown')}")
         out(f"APPROVAL RECORDED: {meta.get('approved')}" + (f"  (Claude Code {meta['cli_version']})" if meta.get("cli_version") else ""))
@@ -1732,8 +1762,21 @@ def cmd_run(args):
         if budget and spent >= budget and not nous.free_now(prof["model"]):
             sys.exit(f"error: Nous Portal spend this month is ${spent:.2f}, at or over the ${budget:g} budget "
                      "(config key nous_monthly_usd); not starting")
+    elif prof.get("provider") == "xkiro":
+        if args.approved or args.max_usd is not None:
+            sys.exit("error: --approved and --max-usd do not apply to xKiro profiles (free models; --max-tokens caps them)")
+        try:
+            xkiro.XKIRO.read_key(CONFIG)
+        except RuntimeError as e:
+            sys.exit(f"error: {e}")
+        if not xkiro.XKIRO.free_now(prof["model"]):
+            sys.exit(f"error: xKiro's model list does not show {xkiro.MODELS[prof['model']]['id']} as free right now "
+                     "(or could not be read); not starting, so nothing is charged")
     elif args.approved or args.max_usd is not None:
         sys.exit("error: --approved and --max-usd apply only to claude-api and Nous profiles")
+    max_tokens = getattr(args, "max_tokens", None)
+    if max_tokens is not None and (prof.get("provider") != "xkiro" or max_tokens <= 0):
+        sys.exit("error: --max-tokens applies only to xKiro profiles and must be positive")
     if args.max_usd is not None and (not math.isfinite(args.max_usd) or args.max_usd <= 0):
         sys.exit("error: --max-usd must be a finite positive number")
     if args.prompt_file == "-":
@@ -1792,6 +1835,7 @@ def cmd_run(args):
                           preambles=args.preamble, resume_job=args.resume, resume_session=resume_session,
                           max_minutes=args.max_minutes, name=getattr(args, "name", None), effort=args.effort,
                           approved=args.approved, max_usd=args.max_usd, after=after, resume_meta=pmeta_for_resume,
+                          max_tokens=max_tokens,
                           after_ok=bool(getattr(args, "after_ok", False)),
                           extra=dict(cli_version=cli_version) if prof["backend"] == "claude-api"
                           else dict(agy_mode=args.agy_mode) if getattr(args, "agy_mode", None)
@@ -1828,7 +1872,8 @@ def cmd_run(args):
 
 def create_job(profile, prof, brief, source, *, cwd, mode, add_dirs=(), preambles=(), resume_job=None,
                resume_session=None, max_minutes=DEFAULT_MAX_MINUTES, name=None, effort=None, approved=None,
-               max_usd=None, after=(), after_ok=False, auto_resumes=0, resume_meta=None, extra=None):
+               max_usd=None, after=(), after_ok=False, auto_resumes=0, resume_meta=None, extra=None,
+               max_tokens=None):
     """Write a job's folder (meta, prompt, empty notes) without starting it. Returns (job folder, meta)."""
     job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{profile}-{secrets.token_hex(2)}"
     jd = JOBS_ROOT / job_id
@@ -1851,6 +1896,10 @@ def create_job(profile, prof, brief, source, *, cwd, mode, add_dirs=(), preamble
         home = (resume_meta or {}).get("kimi_home") or str(jd / "kimi-home")
         meta.update(kimi_home=home, prices=nous.prices_for(meta["model"]),
                     max_usd=max_usd if max_usd is not None else (CONFIG["nous_max_usd_per_job"] or None))
+    if prof.get("provider") == "xkiro":
+        home = (resume_meta or {}).get("kimi_home") or str(jd / "kimi-home")
+        meta.update(kimi_home=home, prices=xkiro.XKIRO.prices_for(meta["model"]),
+                    max_tokens=max_tokens if max_tokens is not None else (CONFIG["xkiro_max_tokens_per_job"] or None))
     if extra:
         meta.update(extra)
     (jd / "prompt.md").write_text(brief + "\n" if prof["backend"] == "shell" else build_prompt(None, meta, brief, preambles),
@@ -3148,6 +3197,8 @@ def cmd_board(args):
         out(spend_line(spend))
     if nous_line(now):
         out(nous_line(now))
+    if xkiro_line(now):
+        out(xkiro_line(now))
     if queued:
         out("QUEUED:")
         for line in reversed(queued):
@@ -3631,6 +3682,8 @@ def digest_lines(hours, now=None):
         lines.append(spend_line(spend))
     if nous_line(now):
         lines.append(nous_line(now))
+    if xkiro_line(now):
+        lines.append(xkiro_line(now))
     return lines
 
 
@@ -3654,6 +3707,17 @@ def api_spend(now=None):
         if when and cost is not None and time.strftime("%Y-%m", time.localtime(when)) == month:
             total += cost
     return dict(month=round(total, 4), budget=CONFIG["claude_api_monthly_usd"] or None)
+
+
+def job_tokens(status):
+    """Every token a gateway job has used so far: prompt (new and cached) and output."""
+    u = (status or {}).get("usage") or {}
+    return sum(int(u.get(k) or 0) for k in ("input_tokens", "cached_input_tokens", "output_tokens"))
+
+
+def xkiro_line(now=None):
+    used = xkiro.XKIRO.month_tokens(DELEGATE_ROOT, now)
+    return f"XKIRO: {used / 1e6:.1f}M tokens this month on free models (daily free quota, then bonus tokens)" if used else ""
 
 
 def nous_line(now=None):
@@ -3718,6 +3782,7 @@ def main():
     r.add_argument("--max-minutes", type=int, default=DEFAULT_MAX_MINUTES)
     r.add_argument("--approved", help="owner's approval note for this specific Claude API run (who/when/why)")
     r.add_argument("--max-usd", type=float, help="Claude API spend cap; checked at reported cost events")
+    r.add_argument("--max-tokens", type=int, help="xKiro profiles: token cap of this job (default: xkiro_max_tokens_per_job)")
     r.set_defaults(fn=cmd_run)
 
     w = sub.add_parser("wait")

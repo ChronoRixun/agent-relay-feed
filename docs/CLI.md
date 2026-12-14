@@ -48,7 +48,8 @@ python delegate.py cancel <job_id>
   directories and may be repeated. `--prompt-file -` reads stdin. `--effort VALUE` overrides the profile default.
 - `--resume <job_id>` needs a previous job with a session ID and the same backend; it inherits the previous working
   directory unless `--cwd` overrides it.
-- Claude API jobs also take `--approved "<who / when / why>"` and `--max-usd N`; Nous jobs take `--max-usd N`
+- Claude API jobs also take `--approved "<who / when / why>"` and `--max-usd N`; Nous jobs take `--max-usd N`, and
+  xKiro jobs `--max-tokens N`
   ([BACKENDS](BACKENDS.md)).
 - Antigravity (`agy-*`) jobs in `--mode write` take `--agy-mode accept-edits` for edits without commands instead of
   the default `auto` ([BACKENDS](BACKENDS.md#google-antigravity)).

@@ -92,6 +92,19 @@ SPECS = [
     dict(name="nous-gemini-hydrogen-high", profile="nous-gemini-hydrogen-high",
          about="Google Gemini 4 Hydrogen at high effort: half Neon's price; implementation work and second "
                "opinions that need more care than the medium variant."),
+    # Free models from xKiro, run by the Kimi CLI: no money, a per-job token cap
+    dict(name="xkiro-deepseek-flash", profile="xkiro-deepseek-flash",
+         about="DeepSeek V4.1 Flash, free on xKiro: the same model as nous-deepseek-flash at no cost; bulk and "
+               "routine work (gate runs, scripted chores, log triage, simple fixes)."),
+    dict(name="xkiro-glm53-flash", profile="xkiro-glm53-flash",
+         about="Z.ai GLM 5.3 Flash, free on xKiro: the same model as nous-glm53-flash at no cost; routine coding, "
+               "chores and quick second looks."),
+    dict(name="xkiro-qwen-coder", profile="xkiro-qwen-coder",
+         about="Qwen3 Coder Plus, free on xKiro: Alibaba's coding model with a 1M-token context; implementation "
+               "work, scripts and tests where a cheap coder will do."),
+    dict(name="xkiro-muse-ember", profile="xkiro-muse-ember",
+         about="Meta Muse Ember 1.1, free on xKiro: a model family not otherwise used here, on trial; second "
+               "opinions and small tasks until it has proven itself."),
     # Google Antigravity models, run by the Antigravity CLI on the owner's Google account and plan quota
     dict(name="agy-hydrogen", profile="agy-hydrogen",
          about="Google Gemini 4 Hydrogen through Antigravity: the model of Antigravity's free plan (a weekly "
@@ -239,6 +252,7 @@ def generate(spec, home=None, delegate=None, python=None, *, plugin=False):
     prof = PROFILES[spec["profile"]]
     effort = spec.get("effort", prof["effort"])
     model_line = (f"{prof['label']} from Nous Portal, running in the Kimi CLI" if prof.get("provider") == "nous"
+                  else f"{prof['label']}, running in the Kimi CLI" if prof.get("provider") == "xkiro"
                   else f"{prof['model']} at {effort} effort, running in the Antigravity CLI (agy)" if prof["backend"] == "agy"
                   else f"{prof['model']} at {effort} effort, running in the {prof['backend']} CLI")
     description = (f"External worker: {model_line}. Give it a self-contained brief with goal, "
@@ -255,6 +269,9 @@ def generate(spec, home=None, delegate=None, python=None, *, plugin=False):
     if prof.get("provider") == "nous":
         description += (" Billed to Nous Portal credits (small monthly budget) with a per-job spend cap; "
                         "pass --max-usd only if the caller sets one.")
+    if prof.get("provider") == "xkiro":
+        description += (" A free model on the owner's xKiro account: no money, it uses the daily free-model quota and "
+                        "then bonus tokens, with a per-job token cap; pass --max-tokens only if the caller sets one.")
     if prof["backend"] == "claude-api":
         description += " Use ONLY when the owner has approved this specific run; pass --approved with the approval note. Billed to Anthropic API credits."
     if isinstance(own.get("description"), str) and own["description"].strip():

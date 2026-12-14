@@ -96,6 +96,8 @@ See [FEED](FEED.md#alerts).
 | `claude_api_monthly_usd` | `0` | Monthly Claude API budget shown beside the month's spend; `0` = no budget. |
 | `nous_api_key_file` | `~/.claude/delegate/nous-api-key.txt` | File holding only your Nous Portal API key. |
 | `nous_max_usd_per_job` | `3.0` | Spend cap of one Nous job unless `run --max-usd` sets another; `0` = no cap. |
+| `xkiro_api_key_file` | `~/.claude/delegate/xkiro-api-key.txt` | File holding only your xKiro API key. |
+| `xkiro_max_tokens_per_job` | `3000000` | Token cap of one xKiro job unless `run --max-tokens` sets another; `0` = no cap. |
 | `nous_monthly_usd` | `0` | Nous Portal budget for the calendar month; new Nous jobs are refused once it is reached. `0` = no budget. |
 
 ## Claude Code subagents
