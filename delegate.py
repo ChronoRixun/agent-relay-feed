@@ -2062,19 +2062,22 @@ def spawn_via_wmi(cmd, cwd):
 
 def spawn_runner(jd, meta):
     """Start the detached runner process for a job folder. On Windows it must not stay inside the
-    caller's job object (Claude Code's tool processes run in one that forbids breakaway): it tries
-    breakaway, then WMI, and only then starts inside the job and says so in the report."""
+    caller's job object (Claude Code's tool processes run in one that forbids breakaway), nor stay the
+    caller's child: a runner that broke away from the job is still the child of the `run` that started
+    it, and stopping that `run` (a caller's `timeout`, a tool call that is cut off) stopped the job's
+    worker with it. So it starts through WMI first, which leaves no link to the caller, then tries
+    breakaway, and only then starts inside the job and says so in the report."""
     runner = [sys.executable, str(Path(__file__).resolve()), "_runner", str(jd)]
     kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
               close_fds=True, cwd=meta["cwd"])
     if os.name == "nt":
         base = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-        try:
-            subprocess.Popen(runner, creationflags=base | CREATE_BREAKAWAY_FROM_JOB, **kw)
-            detach = "breakaway"
-        except OSError:
-            detach = "wmi" if CONFIG["detach_via_wmi"] and spawn_via_wmi(runner, meta["cwd"]) else None
-            if detach is None:
+        detach = "wmi" if CONFIG["detach_via_wmi"] and spawn_via_wmi(runner, meta["cwd"]) else None
+        if detach is None:
+            try:
+                subprocess.Popen(runner, creationflags=base | CREATE_BREAKAWAY_FROM_JOB, **kw)
+                detach = "breakaway"
+            except OSError:
                 subprocess.Popen(runner, creationflags=base, **kw)
                 detach = "in-job"
     else:

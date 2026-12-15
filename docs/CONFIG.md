@@ -78,7 +78,7 @@ See [FEED](FEED.md#alerts).
 | `lease_long_wait_minutes` | `20` | A worker held back from a lease by a quiet window with more time left than this is told at once to finish without it and mark the step NOT RUN; `0` = off. See [SLOTS](SLOTS.md#quiet-windows). |
 | `guard_block` | `true` | Refuse a Nous worker's tool call before it runs when the guard checks would flag it (writes outside the job, `~/.claude`, deleting its own folder); see [CLI](CLI.md#checked-results-and-guard-flags). |
 | `guard_allow_dirs` | `[]` | Folders every unsandboxed (Kimi or Nous) job may write besides its own, without a flag. |
-| `detach_via_wmi` | `true` | Windows: start runners through WMI when the caller's job object refuses breakaway; see [INTERNALS](INTERNALS.md#the-detached-runner). |
+| `detach_via_wmi` | `true` | Windows: start runners through WMI, so neither the caller's job object nor its process tree can stop them; `false` uses breakaway instead. See [INTERNALS](INTERNALS.md#the-detached-runner). |
 
 ## Backends
 

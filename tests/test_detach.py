@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 ChronoRixun
-"""Runners must leave the caller's Windows job object: breakaway, else WMI + detach.py, else in-job."""
+"""Runners must leave the caller's Windows job object and its process tree: WMI + detach.py first, else breakaway,
+else in-job."""
 import json
 import os
 import sys
@@ -32,16 +33,21 @@ class SpawnOrderTests(unittest.TestCase):
             D.spawn_runner(self.jd, self.meta)
         return (self.jd / 'detach.txt').read_text(), wmi
 
-    def test_breakaway_when_the_job_allows_it(self):
-        how, wmi = self.spawn(True, None)
-        self.assertEqual(how, 'breakaway')
-        wmi.assert_not_called()
-
-    def test_wmi_when_breakaway_is_refused(self):
-        how, wmi = self.spawn(False, 4242)
+    def test_wmi_first_even_when_breakaway_would_work(self):
+        # a runner that only broke away is still the caller's child: stopping the caller's `run` (a `timeout`
+        # around it) once stopped the job's worker too
+        how, wmi = self.spawn(True, 4242)
         self.assertEqual(how, 'wmi')
         self.assertEqual(wmi.call_args.args[0][-2:], ['_runner', str(self.jd)])
-        self.assertEqual(self.popen, [])                    # nothing was started inside the job
+        self.assertEqual(self.popen, [])                    # nothing was started from this process
+
+    def test_breakaway_when_wmi_fails_or_is_off(self):
+        for wmi_pid, wmi_on in ((None, True), (4242, False)):
+            with self.subTest(wmi_on=wmi_on):
+                self.popen.clear()
+                how, _wmi = self.spawn(True, wmi_pid, wmi_on)
+                self.assertEqual(how, 'breakaway')
+                self.assertTrue(self.popen[0] & D.CREATE_BREAKAWAY_FROM_JOB)
 
     def test_in_job_only_when_both_fail_or_wmi_is_off(self):
         for wmi_pid, wmi_on in ((None, True), (4242, False)):

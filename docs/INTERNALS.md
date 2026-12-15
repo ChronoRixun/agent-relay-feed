@@ -26,13 +26,15 @@ Code session transcript has been read for stopped subagents) and `cpu-samples.js
 Every job runs in a runner process of its own, so a job outlives the call that started it, and the caller's session
 ending does not stop it.
 
-On Windows the runner must not stay inside the caller's Windows job object, or tearing down the caller's process tree
-would kill it; Claude Code's tool processes run in a job that refuses breakaway. So `run` first tries breakaway, then
-uses WMI (`Win32_Process.Create`) to start the small `detach.py`, which WMI creates hidden in your desktop session but
-outside the job. It connects back to `run` over an authenticated named pipe, receives the runner's command and the
+On Windows the runner must not stay inside the caller's Windows job object or under the caller's process tree, or
+tearing either down would kill it: Claude Code's tool processes run in a job that refuses breakaway, and a runner that
+breaks away from a job is still the child of the `run` that started it, so stopping that `run` (a `timeout` around it,
+a tool call that is cut off) once stopped the job's worker too. So `run` first uses WMI (`Win32_Process.Create`) to
+start the small `detach.py`, which WMI creates hidden in your desktop session, outside the job and with no link to the
+caller, and tries breakaway only if WMI fails. It connects back to `run` over an authenticated named pipe, receives the runner's command and the
 caller's full environment in memory (nothing is written to disk), and starts the runner as its own child, so the runner
-sees exactly the environment it would have had. `detach_via_wmi: false` turns that off. Only if both fail does the
-runner start inside the job, and the report warns about it. `detach.txt` in the job folder records which way was used.
+sees exactly the environment it would have had. `detach_via_wmi: false` turns that off (breakaway is then tried
+first). Only if both fail does the runner start inside the job, and the report warns about it. `detach.txt` in the job folder records which way was used.
 On macOS and Linux the runner starts a new session.
 
 The runner starts the worker in a process group of its own, and stops the whole group on cancel, a time-out, the
