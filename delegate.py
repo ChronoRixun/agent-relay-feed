@@ -100,6 +100,8 @@ PROFILES = {
                               label="DeepSeek V4 Pro (Nous)"),
     "nous-deepseek-flash": dict(backend="kimi", provider="nous", model="nous/deepseek-v4.1-flash", effort="high",
                                 label="DeepSeek V4.1 Flash (Nous)"),
+    "nous-deepseek-flash-1214": dict(backend="kimi", provider="nous", model="nous/deepseek-v4.1-flash-1214",
+                                     effort="high", label="DeepSeek V4.1 Flash 1214 (Nous)"),
     "nous-mimo-pro": dict(backend="kimi", provider="nous", model="nous/mimo-v2.6-pro", effort="default",
                           label="MiMo V2.6 Pro (Nous)"),
     "nous-mimo-flash": dict(backend="kimi", provider="nous", model="nous/mimo-v2.6-flash", effort="default",

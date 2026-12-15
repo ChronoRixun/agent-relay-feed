@@ -32,6 +32,8 @@ MODELS = {
                                  prices=(0.94e-6, 0.08e-6, 1.89e-6)),
     "nous/deepseek-v4.1-flash": dict(id="deepseek/deepseek-v4.1-flash", efforts=["low", "high", "xhigh", "max"],
                                      prices=(0.106e-6, 0.004e-6, 0.513e-6)),
+    "nous/deepseek-v4.1-flash-1214": dict(id="deepseek/deepseek-v4.1-flash-1214", efforts=["low", "high", "xhigh", "max"],
+                                          prices=(0.018e-6, 0.003e-6, 0.20e-6)),
     "nous/mimo-v2.6-pro": dict(id="xiaomi/mimo-v2.6-pro", efforts=[],
                                prices=(0.435e-6, 0.0036e-6, 0.87e-6)),
     "nous/mimo-v2.6-flash": dict(id="xiaomi/mimo-v2.6-flash", efforts=[],

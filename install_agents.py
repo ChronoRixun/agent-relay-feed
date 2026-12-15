@@ -52,6 +52,10 @@ SPECS = [
     dict(name="nous-deepseek-flash", profile="nous-deepseek-flash",
          about="DeepSeek V4.1 Flash: very cheap workhorse for bulk and routine work (gate runs, scripted chores, "
                "log triage, simple fixes)."),
+    dict(name="nous-deepseek-flash-1214", profile="nous-deepseek-flash-1214",
+         about="DeepSeek V4.1 Flash 1214: the 2026-12-14 update of DeepSeek Flash, cheaper still (input about a "
+               "sixth and output about 40% of nous-deepseek-flash's price); bulk and routine work, on trial until it "
+               "has proven itself against nous-deepseek-flash."),
     dict(name="nous-mimo-pro", profile="nous-mimo-pro",
          about="Xiaomi MiMo V2.6 Pro: long agentic investigations at very low cost (cached input is almost free); "
                "slow, and prone to repeating searches, so give it clear stop points."),

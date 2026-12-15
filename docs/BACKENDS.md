@@ -59,6 +59,7 @@ OpenAI-compatible API, billed to Nous credits. Fifteen of them are profiles here
 |---|---|---|
 | `nous-deepseek-pro` | DeepSeek V4 Pro | implementation, scripts, second opinions |
 | `nous-deepseek-flash` | DeepSeek V4.1 Flash | cheap bulk and routine work |
+| `nous-deepseek-flash-1214` | DeepSeek V4.1 Flash 1214 (Dec 14 update) | the same work, cheaper still; on trial |
 | `nous-mimo-pro` | Xiaomi MiMo V2.6 Pro | long investigations (cached input is nearly free) |
 | `nous-mimo-flash` | Xiaomi MiMo V2.6 Flash | cheap chores and quick reads of large inputs |
 | `nous-qwen-flash` | Qwen3.8 Flash | cheap routine coding, a quick look from another family |
@@ -263,6 +264,7 @@ All forty-two relay variants come from one template:
 | `claude-api-haiku` | `claude-api-haiku` | medium |
 | `nous-deepseek-pro` | `nous-deepseek-pro` | high |
 | `nous-deepseek-flash` | `nous-deepseek-flash` | high |
+| `nous-deepseek-flash-1214` | `nous-deepseek-flash-1214` | high |
 | `nous-mimo-pro` | `nous-mimo-pro` | default |
 | `nous-mimo-flash` | `nous-mimo-flash` | default |
 | `nous-qwen-flash` | `nous-qwen-flash` | default |
