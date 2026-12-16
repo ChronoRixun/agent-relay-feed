@@ -182,7 +182,10 @@ SUMMARY: Borderless 4K fix on fix/borderless, gates green.
 ```
 
 `board` and the feed show the verdict and the number of flagged claims beside each finished job. The block and
-findings are kept in the job folder as `result.json`. These checks catch missing, stale and mismatched things; they
+findings are kept in the job folder as `result.json`. Commits a worker reports are also checked for attribution:
+every brief tells workers to write no Co-Authored-By or Generated-with line, and a commit made during the job that has
+one is flagged (`... commit(s) credit someone besides the owner ...`) so it can be amended before any push. These
+checks catch missing, stale and mismatched things; they
 cannot tell whether a screenshot shows the right window or whether a test was honest, so an unflagged result still
 deserves a look at its evidence. A report with no block is shown as before, marked as having no verdict.
 `python delegate.py reviewed <job_id>` marks a finished job as dealt with (`--undo` takes it back); see the review page

@@ -114,7 +114,8 @@ def image_size(path):
 def _git(repo, *args):
     """(exit code, output) of a read-only git command; (None, reason) if it could not run."""
     try:
-        p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=20,
+        p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=20,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return p.returncode, (p.stdout or p.stderr).strip()
     except (OSError, subprocess.SubprocessError) as e:
@@ -124,6 +125,29 @@ def _git(repo, *args):
 def _items(data, key):
     value = data.get(key)
     return value if isinstance(value, list) else []
+
+
+_ATTRIBUTION = re.compile(r"^\s*(?:co-authored-by\s*:|.{0,4}\s*generated (?:with|by)\b)", re.I)
+
+
+def attributed_commits(repo, head, started=None, git=_git):
+    """[(sha, line)] for commits up to `head` made since `started` (else `head` alone) whose message credits a
+    co-author or a tool: the owner's rule is that commits carry no attribution lines."""
+    args = ["log", "--format=%H%x00%B%x1e", "-n", "50"]
+    if started:
+        args.append(f"--since=@{int(started) - 60}")
+    else:
+        args = ["log", "--format=%H%x00%B%x1e", "-n", "1"]
+    rc, text = git(repo, *args, head)
+    if rc != 0 or not text:
+        return []
+    found = []
+    for record in text.split("\x1e"):
+        sha, _, body = record.strip().partition("\x00")
+        line = next((l.strip() for l in body.splitlines() if _ATTRIBUTION.match(l)), None)
+        if sha and line:
+            found.append((sha, line[:120]))
+    return found
 
 
 def verify(data, started=None, git=_git):
@@ -161,6 +185,12 @@ def verify(data, started=None, git=_git):
             note(False, f"could not run git in {repo}")
             continue
         note(rc == 0, f"commit {head[:10]} {'exists' if rc == 0 else 'does NOT exist'} in {repo}")
+        if rc == 0:
+            credited = attributed_commits(repo, head, started, git)
+            if credited:
+                sha, line = credited[0]
+                note(False, f"{len(credited)} commit(s) credit someone besides the owner, e.g. {sha[:10]}: \"{line}\"; "
+                            "commits must carry no Co-Authored-By or Generated-with lines (amend before any push)")
         if rc == 0 and branch:
             rc2, tip = git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
             if rc2 != 0:

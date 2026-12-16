@@ -23,3 +23,5 @@ claude plugin validate .claude-plugin/marketplace.json
 The last two need Claude Code installed; they validate manifests, not provider access or runtime plugin substitution. Use temporary test storage and synthetic jobs. Do not run the user installer, alter client config, open a browser/feed, or call a real agent provider unless the task authorizes that integration check. Report unavailable checks honestly.
 
 Review final diffs and callers for concrete correctness, access-control, data-loss and privacy regressions. Give file/line, trigger and consequence; distinguish hypotheses. Keep work scoped and preserve unrelated edits. Reviews do not authorize committing, pushing, merging, installing, publishing, deployment or sending messages.
+
+Commit messages and pull requests carry no Co-Authored-By, "Generated with" or other attribution lines, and commits keep the owner as author and committer.
