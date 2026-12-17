@@ -76,7 +76,7 @@ Slots count programs, not memory: four game slots let four games start at once e
 two. A resource with a floor also checks memory before it grants a slot:
 
 ```json
-"game": {"slots": 4, "min_free_gib": 16, "default_gib": 6, "min_free_vram_gib": 2, "default_vram_gib": 4}
+"game": {"slots": 4, "min_free_gib": 16, "default_gib": 6, "min_free_vram_gib": 5, "default_vram_gib": 4}
 ```
 
 ```sh
@@ -84,11 +84,14 @@ python delegate.py lease --as show21 game --gib 8 --vram-gib 5     # what this w
 python delegate.py lease --as ps4port game --gib 6 --floor 8          # a project that needs a lower RAM floor
 ```
 
-A slot is granted only while free memory now, less the estimates of holders granted in the last `warmup_minutes`
-(their program may not have loaded yet) and less this request's own estimate, stays at or above the floor. Otherwise
-the answer is `NOT YET: free RAM would drop to 10.0 GiB, below the 16 GiB floor for game (24.0 GiB free now; still
-loading: show21 8 GiB, 1m30s ago; this request 6 GiB)`, and the request waits like any other. `--gib` and `--vram-gib`
-default to the resource's `default_gib` and `default_vram_gib`; `--floor` replaces the RAM floor for that request.
+The floor is the free memory a launch needs before it starts ("16 GiB free before launch"). A slot is granted only
+while free memory now, less the estimates of holders granted in the last `warmup_minutes` (their program may not have
+loaded yet), is at or above the floor. Otherwise the answer is `NOT YET: free RAM is 10.0 GiB once the programs still
+loading take theirs (18.0 GiB free now; still loading: show21 8 GiB, 1m30s ago), below the 16 GiB a launch needs for
+game`, and the request waits like any other. A request's own estimate is not taken off its own floor: it is kept with
+the slot and held back from the requests that follow while the program loads, so two launches never count on the same
+free memory. `--gib` and `--vram-gib` default to the resource's `default_gib` and `default_vram_gib`; `--floor`
+replaces the RAM floor for that request.
 Free memory is measured live, so the owner's own programs count too. `slots`, `board` and `slots --json` show each
 holder's estimate and the free memory against the floors. Estimates are declared, not enforced: a program that uses
 more is only seen by the next request's measurement, and nothing running is stopped. Memory that cannot be read

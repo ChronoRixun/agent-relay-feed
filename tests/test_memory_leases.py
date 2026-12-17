@@ -45,32 +45,39 @@ class MemoryLeaseTests(unittest.TestCase):
         return out.getvalue().strip().splitlines()[-1]
 
     def test_a_second_game_waits_while_the_first_is_loading(self):
-        self.assertTrue(self.lease("show21", gib=8).startswith("GRANTED"))
-        # 30 GiB free, 8 reserved by show21 (still loading), 6 by default for this one: 16 left, at the floor
+        self.ram = 30.0
+        self.assertTrue(self.lease("show21", gib=8).startswith("GRANTED"))       # 30 free >= 16
+        # show21 is still loading: 30 - 8 = 22 >= 16, so show22 may start too
         self.assertTrue(self.lease("show22").startswith("GRANTED"))
-        third = self.lease("show23")
-        self.assertTrue(third.startswith("NOT YET"), third)
-        self.assertIn("free RAM would drop to 10.0 GiB, below the 16 GiB floor for game", third)
-        self.assertIn("still loading: show21 8 GiB", third)
+        third = self.lease("show23")                    # 30 - 8 - 6 (show22's default) = 16: still allowed
+        self.assertTrue(third.startswith("GRANTED"), third)
+        fourth = self.lease("show24")                   # 30 - 8 - 6 - 6 = 10 < 16
+        self.assertTrue(fourth.startswith("NOT YET"), fourth)
+        self.assertIn("free RAM is 10.0 GiB once the programs still loading take theirs (30.0 GiB free now; "
+                      "still loading: show21 8 GiB", fourth)
+        self.assertIn("below the 16 GiB a launch needs for game", fourth)
 
     def test_estimates_count_only_while_loading(self):
+        self.ram = 20.0
         self.lease("show21", gib=8)
+        self.assertTrue(self.lease("show22").startswith("NOT YET"))       # 20 - 8 < 16 while show21 loads
         state = json.loads((self.td / "leases.json").read_text(encoding="utf-8"))
         for e in state["game"]:
             e["granted"] -= 600                         # granted 10 minutes ago: its RAM is in the measurement now
         (self.td / "leases.json").write_text(json.dumps(state), encoding="utf-8")
-        self.ram = 22.0
-        self.assertTrue(self.lease("show22").startswith("GRANTED"))      # 22 - 6 = 16
-        self.ram = 21.0
-        self.assertTrue(self.lease("show23").startswith("NOT YET"))      # 21 - 6 (show22 loading) - 6 < 16
+        self.assertTrue(self.lease("show22").startswith("GRANTED"))       # 20 >= 16
+        self.ram = 17.0
+        self.assertTrue(self.lease("show23").startswith("NOT YET"))       # 17 - 6 (show22 loading) < 16
 
     def test_a_lower_floor_for_one_request_and_graphics_memory(self):
-        self.ram = 20.0
-        self.assertTrue(self.lease("ps4port", floor=8, gib=6).startswith("GRANTED"))
-        self.assertTrue(self.lease("show26").startswith("NOT YET"))      # 20 - 6 - 6 < 16
-        self.ram, self.vram = 60.0, 4.0
+        self.ram = 11.2                                  # today's figure: one PS4 port running
+        self.assertTrue(self.lease("show26", gib=10).startswith("NOT YET"))         # needs 16 before launch
+        self.assertTrue(self.lease("ps4port", gib=6, floor=8).startswith("GRANTED"))  # needs 8 before launch
+        self.assertTrue(self.lease("ps4port2", gib=6, floor=8).startswith("NOT YET"))  # 11.2 - 6 loading < 8
+        self.ram, self.vram = 60.0, 2.5
         refused = self.lease("show24", vram_gib=2)
-        self.assertIn("free graphics memory would drop to 0.0 GiB, below the 3 GiB floor", refused)
+        self.assertIn("free graphics memory is", refused)
+        self.assertIn("below the 3 GiB a launch needs for game", refused)
 
     def test_unreadable_memory_and_resources_without_floors_block_nothing(self):
         self.ram = self.vram = None

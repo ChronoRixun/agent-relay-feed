@@ -2534,9 +2534,11 @@ def quiet_kinds():
 def memory_guard(resource, spec, need, floor=None):
     """The check a lease of a resource with a memory floor (`min_free_gib`, `min_free_vram_gib`) must pass, for
     leases.acquire: a reason while free memory now, less the estimates of holders granted in the last
-    `warmup_minutes` (their programs may not have loaded yet) and this request's own, would drop below the floor.
-    `floor` replaces the RAM floor for this request (a project that needs less). Memory that cannot be read
-    blocks nothing."""
+    `warmup_minutes` (their programs may not have loaded yet), is below the floor. The floor is the free memory a
+    launch needs before it starts, the way people already state it ("16 GiB free before launch"); this request's
+    own estimate is kept with its slot and held back from the requests that follow while it loads. `floor`
+    replaces the RAM floor for this request (a project that needs less). Memory that cannot be read blocks
+    nothing."""
     import procinfo
     checks = [("RAM", "gib", floor if floor is not None else spec.get("min_free_gib"), procinfo.free_ram_gib),
               ("graphics memory", "vram_gib", spec.get("min_free_vram_gib"), procinfo.free_vram_gib)]
@@ -2552,13 +2554,14 @@ def memory_guard(resource, spec, need, floor=None):
             if free is None:
                 continue
             reserved = sum(float(e.get(key) or 0) for e in recent)
-            after = free - reserved - float(need.get(key) or 0)
-            if after < minimum:
+            available = free - reserved
+            if available < minimum:
                 held = ", ".join(f"{e.get('holder')} {float(e[key]):g} GiB, {fmt_secs(now - e['granted'])} ago"
                                  for e in recent if e.get(key))
-                return (f"free {label} would drop to {max(after, 0):.1f} GiB, below the {float(minimum):g} GiB floor for "
-                        f"{resource} ({free:.1f} GiB free now" + (f"; still loading: {held}" if held else "")
-                        + (f"; this request {float(need[key]):g} GiB" if need.get(key) else "") + ")")
+                return (f"free {label} is {max(available, 0):.1f} GiB"
+                        + (f" once the programs still loading take theirs ({free:.1f} GiB free now; still loading: "
+                           f"{held})" if held else "")
+                        + f", below the {float(minimum):g} GiB a launch needs for {resource}")
         return None
     return check
 
