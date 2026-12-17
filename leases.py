@@ -113,13 +113,16 @@ def _waiters(state, resource, is_job_alive, now):
             and (not w.get("job") or is_job_alive(h))}
 
 
-def _note_waiting(state, resource, holder, job, is_job_alive, now):
-    """Record a refusal. Returns whether the state file needs writing (not on every retry)."""
+def _note_waiting(state, resource, holder, job, is_job_alive, now, ask=None):
+    """Record a refusal, with what was asked for (`ask`: count, memory estimates, floor). Returns whether the
+    state file needs writing (not on every retry)."""
     waiting = _waiters(state, resource, is_job_alive, now)
     mine = waiting.get(holder)
-    fresh = mine is not None and now - mine.get("seen", 0) < WAITING_WRITE_S
+    fresh = mine is not None and now - mine.get("seen", 0) < WAITING_WRITE_S and mine.get("ask") == ask
     if not fresh:
         waiting[holder] = dict(since=(mine or {}).get("since", now), seen=now, job=bool(job))
+        if ask:
+            waiting[holder]["ask"] = ask
         state.setdefault(WAITING, {})[resource] = waiting
     return not fresh
 
@@ -191,13 +194,15 @@ def _granted(mine):
 
 
 def acquire(root, resources, resource, holder, *, job=True, is_job_alive=lambda job: True, blocked=None,
-            ttl=None, now=None, count=1, registry=None, memory=None, need=None):
+            ttl=None, now=None, count=1, registry=None, memory=None, need=None, drain=None, ask=None):
     """Take `count` slots (all of them or none). Returns dict(ok, slot, value, slots, values,
     reason); asking again for slots already held returns the same ones (and renews a named
     holder's time-to-live). The first holder of a resource with a `baseline` has that state saved
     before it is granted anything. `need` is this request's memory estimate, dict(gib, vram_gib),
     kept with the slots it gets; `memory(entries, now)` is asked, once a slot is free, whether the
-    machine has the memory for one more holder (a reason when it has not), given the live holders."""
+    machine has the memory for one more holder (a reason when it has not), given the live holders.
+    `drain(waiters, entries, now)` names a long waiter new leases must give way to: (holder, reason) or None;
+    `ask` is what this request is recorded as asking for while it waits."""
     now = time.time() if now is None else now
     spec = resources.get(resource)
     if spec is None:
@@ -221,6 +226,10 @@ def acquire(root, resources, resource, holder, *, job=True, is_job_alive=lambda 
             _save(root, state)
             return _granted(mine)
         reason = _quiet_block(state, resource, holder, is_job_alive, now)
+        if not reason and callable(drain):
+            first = drain(_waiters(state, resource, is_job_alive, now), entries, now)
+            if first and first[0] != holder:
+                reason = first[1]
         # only now, with the file known to be writable and too few slots held, look at what
         # the owner is running (it can be slow)
         busy = None if reason else blocked() if callable(blocked) else blocked
@@ -249,7 +258,7 @@ def acquire(root, resources, resource, holder, *, job=True, is_job_alive=lambda 
                     if error:
                         reason = f"the shared state could not be saved first ({error})"
         if reason:
-            wrote = _note_waiting(state, resource, holder, job, is_job_alive, now)
+            wrote = _note_waiting(state, resource, holder, job, is_job_alive, now, ask)
             if wrote or state.get(resource) != entries:     # also records that dead holders were cleared
                 state[resource] = entries
                 _save(root, state)
@@ -436,7 +445,7 @@ def snapshot(root, resources, is_job_alive=lambda job: True, now=None):
             held=[dict(slot=e.get("slot"), holder=e.get("holder"), value=e.get("value"), since=e.get("t"),
                        gib=e.get("gib"), vram_gib=e.get("vram_gib"), granted=e.get("granted"))
                   for e in sorted(_live(state.get(name), is_job_alive, now), key=lambda e: e.get("slot", 0))],
-            waiting=[dict(holder=h, since=w.get("since"))
+            waiting=[dict(holder=h, since=w.get("since"), ask=w.get("ask"))
                      for h, w in sorted(_waiters(state, name, is_job_alive, now).items(),
                                         key=lambda kv: kv[1].get("since", 0))],
             baseline=saved, restored=last))

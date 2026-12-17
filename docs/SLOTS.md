@@ -27,6 +27,7 @@ same time:
 | `min_free_gib`, `default_gib` | Optional RAM floor and the estimate of a lease that names none; see [Memory floors](#memory-floors) |
 | `min_free_vram_gib`, `default_vram_gib` | The same for graphics memory (NVIDIA cards, read with `nvidia-smi`) |
 | `warmup_minutes` | How long a new holder's estimate counts before its memory shows in the measurement (default 5) |
+| `drain_after_minutes` | Optional: after this long, new leases give way to the oldest waiter; see [Draining for a long waiter](#draining-for-a-long-waiter) |
 
 ## Leasing
 
@@ -96,6 +97,21 @@ Free memory is measured live, so the owner's own programs count too. `slots`, `b
 holder's estimate and the free memory against the floors. Estimates are declared, not enforced: a program that uses
 more is only seen by the next request's measurement, and nothing running is stopped. Memory that cannot be read
 blocks nothing. A `bg --lease` uses the resource's defaults.
+
+## Draining for a long waiter
+
+A request for several slots (`lease ... game --count 4`) fits only when all of them are free, so a stream of
+single-slot leases can keep it waiting for good. With `drain_after_minutes` set on the resource
+(`"game": {..., "drain_after_minutes": 20}`), once the oldest waiter has waited longer than that, new leases of that
+resource by anyone else wait (`NOT YET: draining game for show26 (waiting 25m, needs 4 slots): new leases wait until
+it has its turn`) until it is granted. Holders keep their slots and may renew them; nothing running is stopped.
+`slots` and `board` show `DRAINING for show26` on the resource's line, and `slots --json` has `draining`.
+
+It drains only for a waiter that could be granted once the current holders leave: enough slots, and its memory floors
+met by the free memory now plus the estimates the holders declared. One that could not fit even then (the owner's
+own programs use the memory) holds nothing back, and the board says why it waits: `show26 waits for 16 GiB RAM free
+before launch (9.0 GiB now, 11.0 if all holders left), so nothing is held back for it`. Waiters are taken oldest first.
+A waiter that stops asking lapses after 15 minutes, as always, and the drain ends with it.
 
 ## Quiet windows
 

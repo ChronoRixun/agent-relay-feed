@@ -2566,6 +2566,49 @@ def memory_guard(resource, spec, need, floor=None):
     return check
 
 
+def drain_decision(resource, spec, waiters, entries, now):
+    """(holder to drain for or None, the NOT YET reason for others, notes for the board) for a resource with
+    `drain_after_minutes`. The oldest waiter that has waited longer than that and could be granted once the current
+    holders leave (slots enough, and its memory floors met by free memory now plus the holders' declared estimates)
+    is drained for: new leases by anyone else wait until it is granted. A long waiter that could not fit even then
+    (the owner's own load) drains nothing; the notes say what it waits for."""
+    after = spec.get("drain_after_minutes")
+    if not after:
+        return None, None, []
+    import procinfo
+    waiters = waiters if isinstance(waiters, dict) else {w.get("holder"): w for w in waiters or [] if w.get("holder")}
+    total = int(spec.get("slots", 1))
+    notes, free = [], {}
+    for holder, w in sorted(waiters.items(), key=lambda kv: kv[1].get("since") or now):
+        waited = now - (w.get("since") or now)
+        if waited < float(after) * 60:
+            break
+        ask = w.get("ask") or {}
+        if int(ask.get("count") or 1) > total:
+            continue
+        short = None
+        for label, key, floor, read in (("RAM", "gib", ask.get("floor") or spec.get("min_free_gib"), procinfo.free_ram_gib),
+                                        ("graphics memory", "vram_gib", spec.get("min_free_vram_gib"), procinfo.free_vram_gib)):
+            if not floor:
+                continue
+            if key not in free:
+                free[key] = read()
+            if free[key] is None:
+                continue
+            back = sum(float(e.get(key) or 0) for e in entries if e.get("holder") != holder)
+            if free[key] + back < float(floor):
+                short = (f"{holder} waits for {float(floor):g} GiB {label} free before launch ({free[key]:.1f} GiB now, "
+                         f"{free[key] + back:.1f} if all holders left), so nothing is held back for it")
+                break
+        if short:
+            notes.append(short)
+            continue
+        n = int(ask.get("count") or 1)
+        return holder, (f"draining {resource} for {holder} (waiting {fmt_secs(waited)}, needs {n} slot{'s' if n != 1 else ''}): "
+                        "new leases wait until it has its turn"), notes
+    return None, None, notes
+
+
 def take_slot(resource, holder, job=True, count=1, minutes=None, kinds=None, gib=None, vram_gib=None, floor=None):
     if resource == leases.QUIET:
         kinds = kinds or quiet_kinds()
@@ -2575,9 +2618,13 @@ def take_slot(resource, holder, job=True, count=1, minutes=None, kinds=None, gib
     spec = CONFIG["resources"].get(resource) or {}
     need = dict(gib=gib if gib is not None else spec.get("default_gib"),
                 vram_gib=vram_gib if vram_gib is not None else spec.get("default_vram_gib"))
+    ask = {k: v for k, v in dict(count=count, gib=need["gib"], vram_gib=need["vram_gib"], floor=floor).items() if v}
     return leases.acquire(DELEGATE_ROOT, CONFIG["resources"], resource, holder, job=job, count=count,
                           is_job_alive=job_running, blocked=lambda: owner_programs(spec.get("yield_to")),
-                          need={k: v for k, v in need.items() if v}, memory=memory_guard(resource, spec, need, floor))
+                          need={k: v for k, v in need.items() if v}, memory=memory_guard(resource, spec, need, floor),
+                          drain=(lambda waiters, entries, now: drain_decision(resource, spec, waiters, entries, now)[:2]
+                                 if spec.get("drain_after_minutes") else None),
+                          ask=ask)
 
 
 def settle_slots():
@@ -2996,6 +3043,10 @@ def slot_lines(now=None):
         holders = ", ".join(f"{h['holder']} ({fmt_secs(now - (h['since'] or now))}{estimate(h)}{doing(h['holder'])})"
                             for h in r["held"]) or "free"
         line = f"  {r['name']} {len(r['held'])}/{r['slots']}: {holders}"
+        rspec = CONFIG["resources"].get(r["name"]) or {}
+        draining, _why, drain_notes = drain_decision(r["name"], rspec, r["waiting"], r["held"], now)
+        if draining:
+            line += f" | DRAINING for {draining}"
         if r["waiting"]:
             line += f" | {len(r['waiting'])} WAITING: " + ", ".join(
                 f"{w['holder']} ({fmt_secs(now - (w['since'] or now))})" for w in r["waiting"])
@@ -3012,6 +3063,7 @@ def slot_lines(now=None):
             line += (f" | shared state put back {fmt_secs(now - last['restored'])} ago"
                      + (f" ({n} change{'s' if n != 1 else ''} undone)" if n else ""))
         lines.append(line)
+        lines += [f"    {note}" for note in drain_notes]
         memory = memory_state(CONFIG["resources"].get(r["name"]) or {})
         if memory:
             lines.append(f"    memory: " + "; ".join(
@@ -3055,6 +3107,7 @@ def slots_data(now=None):
             held=[dict(slot=h.get("slot"), holder=h.get("holder"), since=h.get("since"), value=h.get("value"),
                        stage=doing(h.get("holder")), gib=h.get("gib"), vram_gib=h.get("vram_gib")) for h in r["held"]],
             memory=memory_state(CONFIG["resources"].get(r["name"]) or {}),
+            draining=drain_decision(r["name"], CONFIG["resources"].get(r["name"]) or {}, r["waiting"], r["held"], now)[0],
             waiting=[dict(holder=w.get("holder"), since=w.get("since")) for w in r["waiting"]],
             closed_for_owner=owner_programs((CONFIG["resources"].get(r["name"]) or {}).get("yield_to")),
             shared_state_saved=r.get("baseline"),

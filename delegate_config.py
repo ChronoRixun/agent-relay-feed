@@ -13,7 +13,8 @@ import baseline
 CONFIG_PATH = Path.home() / ".claude" / "delegate" / "config.json"
 # A resource's memory guard: a lease is refused while free RAM (or graphics memory), less the estimates of
 # holders granted in the last warmup_minutes and this request's own, would drop below the floor.
-MEMORY_KEYS = ("min_free_gib", "default_gib", "min_free_vram_gib", "default_vram_gib", "warmup_minutes")
+MEMORY_KEYS = ("min_free_gib", "default_gib", "min_free_vram_gib", "default_vram_gib", "warmup_minutes",
+               "drain_after_minutes")
 
 DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 # Address the feed listens on. Loopback by default; "0.0.0.0" shows the (read-only,
