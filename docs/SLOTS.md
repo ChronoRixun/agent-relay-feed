@@ -81,14 +81,14 @@ two. A resource with a floor also checks memory before it grants a slot:
 ```
 
 ```sh
-python delegate.py lease --as show21 game --gib 8 --vram-gib 5     # what this work will use
-python delegate.py lease --as ps4port game --gib 6 --floor 8          # a project that needs a lower RAM floor
+python delegate.py lease --as game-a game --gib 8 --vram-gib 5     # what this work will use
+python delegate.py lease --as light-a game --gib 6 --floor 8          # a project that needs a lower RAM floor
 ```
 
 The floor is the free memory a launch needs before it starts ("16 GiB free before launch"). A slot is granted only
 while free memory now, less the estimates of holders granted in the last `warmup_minutes` (their program may not have
 loaded yet), is at or above the floor. Otherwise the answer is `NOT YET: free RAM is 10.0 GiB once the programs still
-loading take theirs (18.0 GiB free now; still loading: show21 8 GiB, 1m30s ago), below the 16 GiB a launch needs for
+loading take theirs (18.0 GiB free now; still loading: game-a 8 GiB, 1m30s ago), below the 16 GiB a launch needs for
 game`, and the request waits like any other. A request's own estimate is not taken off its own floor: it is kept with
 the slot and held back from the requests that follow while the program loads, so two launches never count on the same
 free memory. `--gib` and `--vram-gib` default to the resource's `default_gib` and `default_vram_gib`; `--floor`
@@ -103,13 +103,13 @@ blocks nothing. A `bg --lease` uses the resource's defaults.
 A request for several slots (`lease ... game --count 4`) fits only when all of them are free, so a stream of
 single-slot leases can keep it waiting for good. With `drain_after_minutes` set on the resource
 (`"game": {..., "drain_after_minutes": 20}`), once the oldest waiter has waited longer than that, new leases of that
-resource by anyone else wait (`NOT YET: draining game for show26 (waiting 25m, needs 4 slots): new leases wait until
+resource by anyone else wait (`NOT YET: draining game for big-run (waiting 25m, needs 4 slots): new leases wait until
 it has its turn`) until it is granted. Holders keep their slots and may renew them; nothing running is stopped.
-`slots` and `board` show `DRAINING for show26` on the resource's line, and `slots --json` has `draining`.
+`slots` and `board` show `DRAINING for big-run` on the resource's line, and `slots --json` has `draining`.
 
 It drains only for a waiter that could be granted once the current holders leave: enough slots, and its memory floors
 met by the free memory now plus the estimates the holders declared. One that could not fit even then (the owner's
-own programs use the memory) holds nothing back, and the board says why it waits: `show26 waits for 16 GiB RAM free
+own programs use the memory) holds nothing back, and the board says why it waits: `big-run waits for 16 GiB RAM free
 before launch (9.0 GiB now, 11.0 if all holders left), so nothing is held back for it`. Waiters are taken oldest first.
 A waiter that stops asking lapses after 15 minutes, as always, and the drain ends with it.
 
