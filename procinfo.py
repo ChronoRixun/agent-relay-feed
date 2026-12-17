@@ -143,3 +143,53 @@ def cpu_seconds(pids):
         finally:
             k32.CloseHandle(handle)
     return found
+
+
+GIB = 1024 ** 3
+
+
+def free_ram_gib():
+    """RAM free for new programs right now, in GiB (Windows' available physical memory; Linux MemAvailable), or
+    None when it cannot be read."""
+    if os.name == "nt":
+        from ctypes import wintypes
+
+        class _MemoryStatus(ctypes.Structure):
+            _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        try:
+            status = _MemoryStatus()
+            status.dwLength = ctypes.sizeof(_MemoryStatus)
+            if ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(status)):
+                return status.ullAvailPhys / GIB
+        except (OSError, AttributeError):
+            return None
+        return None
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024 / GIB
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def free_vram_gib(timeout=10):
+    """Free memory of the graphics card with the least free memory, in GiB, from nvidia-smi; None when there is no
+    NVIDIA card or the tool cannot be run."""
+    import shutil
+    import subprocess
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run([exe, "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True,
+                             text=True, timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        values = [float(v) for v in out.split() if v.strip()]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return min(values) / 1024 if values else None          # nvidia-smi reports MiB

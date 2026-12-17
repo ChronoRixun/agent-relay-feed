@@ -24,6 +24,9 @@ same time:
 | `baseline` | Optional state all holders share; see [Shared state](#shared-state-baseline) |
 | `quiet` | Optional `true`: a [quiet window](#quiet-windows) takes this resource unless it names others |
 | `watch` | Optional program names that should only run under this resource's slot; see [Programs running without a slot](#programs-running-without-a-slot) |
+| `min_free_gib`, `default_gib` | Optional RAM floor and the estimate of a lease that names none; see [Memory floors](#memory-floors) |
+| `min_free_vram_gib`, `default_vram_gib` | The same for graphics memory (NVIDIA cards, read with `nvidia-smi`) |
+| `warmup_minutes` | How long a new holder's estimate counts before its memory shows in the measurement (default 5) |
 
 ## Leasing
 
@@ -66,6 +69,30 @@ Inside a job, `lease` and `release` always act for that job (its runner sets `DE
 
 Keep a slot only for the work it guards. A resource for compiling and a separate one for long test runs let one job
 compile while another tests; release the compile slot as soon as the compile ends.
+
+## Memory floors
+
+Slots count programs, not memory: four game slots let four games start at once even when the machine has RAM for
+two. A resource with a floor also checks memory before it grants a slot:
+
+```json
+"game": {"slots": 4, "min_free_gib": 16, "default_gib": 6, "min_free_vram_gib": 2, "default_vram_gib": 4}
+```
+
+```sh
+python delegate.py lease --as show21 game --gib 8 --vram-gib 5     # what this work will use
+python delegate.py lease --as ps4port game --gib 6 --floor 8          # a project that needs a lower RAM floor
+```
+
+A slot is granted only while free memory now, less the estimates of holders granted in the last `warmup_minutes`
+(their program may not have loaded yet) and less this request's own estimate, stays at or above the floor. Otherwise
+the answer is `NOT YET: free RAM would drop to 10.0 GiB, below the 16 GiB floor for game (24.0 GiB free now; still
+loading: show21 8 GiB, 1m30s ago; this request 6 GiB)`, and the request waits like any other. `--gib` and `--vram-gib`
+default to the resource's `default_gib` and `default_vram_gib`; `--floor` replaces the RAM floor for that request.
+Free memory is measured live, so the owner's own programs count too. `slots`, `board` and `slots --json` show each
+holder's estimate and the free memory against the floors. Estimates are declared, not enforced: a program that uses
+more is only seen by the next request's measurement, and nothing running is stopped. Memory that cannot be read
+blocks nothing. A `bg --lease` uses the resource's defaults.
 
 ## Quiet windows
 

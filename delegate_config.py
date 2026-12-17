@@ -11,6 +11,10 @@ from pathlib import Path
 import baseline
 
 CONFIG_PATH = Path.home() / ".claude" / "delegate" / "config.json"
+# A resource's memory guard: a lease is refused while free RAM (or graphics memory), less the estimates of
+# holders granted in the last warmup_minutes and this request's own, would drop below the floor.
+MEMORY_KEYS = ("min_free_gib", "default_gib", "min_free_vram_gib", "default_vram_gib", "warmup_minutes")
+
 DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 # Address the feed listens on. Loopback by default; "0.0.0.0" shows the (read-only,
                 # unauthenticated) feed to every device on the local network.
@@ -146,6 +150,8 @@ def _valid(key, value):
             and (spec.get("yield_to") is None or _strings(spec["yield_to"]))
             and (spec.get("watch") is None or _strings(spec["watch"]))
             and isinstance(spec.get("rule", ""), str)
+            and all(spec.get(k) is None or (type(spec[k]) in (int, float) and math.isfinite(spec[k]) and spec[k] >= 0)
+                    for k in MEMORY_KEYS)
             for name, spec in value.items())
     if key == "path_shortening":
         return isinstance(value, list) and all(isinstance(p, list) and len(p) == 2 and
@@ -188,6 +194,8 @@ CONFIG = load_config()
 
 _WORKER = re.compile(r"""delegate\.py\\?["']?\s+(phase|ask|check|lease|release)\b(.*)$""", re.S)
 _WORKER_OPT = re.compile(r"""--(?:job|wait|as|count|max-minutes|kinds)[=\s]+\\?["']?[\w.,-]+\\?["']?""")
+_WORKER_MEMORY = {key: re.compile(rf"""--{flag}[=\s]+\\?["']?(\d{{1,4}}(?:\.\d+)?)""")
+                  for key, flag in (("gib", "gib"), ("vram_gib", "vram-gib"), ("floor", "floor"))}
 _WORKER_COUNT = re.compile(r"""--count[=\s]+\\?["']?(\d{1,2})\b""")
 _WORKER_MINUTES = re.compile(r"""--max-minutes[=\s]+\\?["']?(\d{1,3})\b""")
 _WORKER_KINDS = re.compile(r"""--kinds[=\s]+\\?["']?([\w.,-]+)""")
@@ -226,6 +234,18 @@ def lease_count(text):
     m = _WORKER.search(str(text or ""))
     n = _WORKER_COUNT.search(m.group(2)) if m else None
     return max(1, int(n.group(1))) if n else 1
+
+
+def lease_memory(text):
+    """The memory a worker's `delegate.py lease ... --gib N --vram-gib N --floor N` command line declares:
+    dict of the ones given (gib, vram_gib, floor)."""
+    m = _WORKER.search(str(text or ""))
+    found = {}
+    for key, pattern in _WORKER_MEMORY.items():
+        hit = pattern.search(m.group(2)) if m else None
+        if hit:
+            found[key] = float(hit.group(1))
+    return found
 
 
 def lease_options(text):

@@ -191,11 +191,13 @@ def _granted(mine):
 
 
 def acquire(root, resources, resource, holder, *, job=True, is_job_alive=lambda job: True, blocked=None,
-            ttl=None, now=None, count=1, registry=None):
+            ttl=None, now=None, count=1, registry=None, memory=None, need=None):
     """Take `count` slots (all of them or none). Returns dict(ok, slot, value, slots, values,
     reason); asking again for slots already held returns the same ones (and renews a named
     holder's time-to-live). The first holder of a resource with a `baseline` has that state saved
-    before it is granted anything."""
+    before it is granted anything. `need` is this request's memory estimate, dict(gib, vram_gib),
+    kept with the slots it gets; `memory(entries, now)` is asked, once a slot is free, whether the
+    machine has the memory for one more holder (a reason when it has not), given the live holders."""
     now = time.time() if now is None else now
     spec = resources.get(resource)
     if spec is None:
@@ -226,13 +228,15 @@ def acquire(root, resources, resource, holder, *, job=True, is_job_alive=lambda 
             reason = "the owner of this machine is using it: " + ", ".join(busy)
         elif not reason:
             free = [n for n in range(1, total + 1) if n not in {e.get("slot") for e in entries}]
-            need = count - len(mine)
-            if len(free) < need:
+            missing = count - len(mine)
+            if len(free) < missing:
                 others = ", ".join(f"slot {e.get('slot')}: {e.get('holder')}"
                                    for e in sorted(entries, key=lambda e: e.get("slot", 0)))
                 reason = (f"every slot is taken ({others})" if not free
-                          else f"{need} free slots are needed and {len(free)} {'is' if len(free) == 1 else 'are'} "
+                          else f"{missing} free slots are needed and {len(free)} {'is' if len(free) == 1 else 'are'} "
                                f"free ({others})")
+            elif callable(memory) and (memory(entries, now) or None):
+                reason = memory(entries, now)
             elif spec.get("baseline") and not baseline.is_open(root, resource):
                 if entries:
                     # holders from before `baseline` was configured are mid-run, so what is there
@@ -250,9 +254,11 @@ def acquire(root, resources, resource, holder, *, job=True, is_job_alive=lambda 
                 state[resource] = entries
                 _save(root, state)
             return dict(ok=False, slot=None, value=None, reason=reason)
-        for slot in free[:need]:
-            entry = dict(slot=slot, holder=holder, job=bool(job), t=now,
+        for i, slot in enumerate(free[:missing]):
+            entry = dict(slot=slot, holder=holder, job=bool(job), t=now, granted=now,
                          value=values[slot - 1] if slot <= len(values) else None)
+            if need and i == 0:         # the estimate goes with the first slot of the request
+                entry.update({k: v for k, v in need.items() if v})
             if not job:
                 entry["ttl"] = ttl or DEFAULT_TTL_S
             mine.append(entry)
@@ -427,7 +433,8 @@ def snapshot(root, resources, is_job_alive=lambda job: True, now=None):
         saved, last = baseline.info(root, name) if spec.get("baseline") or baseline.is_open(root, name) else (None, None)
         rows.append(dict(
             name=name, slots=int(spec.get("slots", 1)), rule=spec.get("rule"),
-            held=[dict(slot=e.get("slot"), holder=e.get("holder"), value=e.get("value"), since=e.get("t"))
+            held=[dict(slot=e.get("slot"), holder=e.get("holder"), value=e.get("value"), since=e.get("t"),
+                       gib=e.get("gib"), vram_gib=e.get("vram_gib"), granted=e.get("granted"))
                   for e in sorted(_live(state.get(name), is_job_alive, now), key=lambda e: e.get("slot", 0))],
             waiting=[dict(holder=h, since=w.get("since"))
                      for h, w in sorted(_waiters(state, name, is_job_alive, now).items(),

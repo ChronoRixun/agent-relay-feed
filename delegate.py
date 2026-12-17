@@ -51,7 +51,7 @@ import leases
 import notify
 import results
 from workerjob import WorkerJob
-from delegate_config import (CONFIG, TRANSIENT, ignored_activity_path, lease_count, lease_options, normalize_path,
+from delegate_config import (CONFIG, TRANSIENT, ignored_activity_path, lease_count, lease_memory, lease_options, normalize_path,
                              repetition, shorten_paths, worker_command)
 
 PROFILES = {
@@ -953,6 +953,7 @@ class ActivityTail:
         self.offset = 0
         self.session = None
         self.wanted = {}        # resource -> how many slots this (sandboxed) worker is waiting for
+        self.memory_wanted = {}     # resource -> the memory its lease command declared (--gib, --vram-gib, --floor)
         self.agy_text = {}      # agy: text so far of each agent_response step
         self.agy_started = set()    # agy: tool steps already announced
         self.sandboxed = self.backend == "codex" or (self.backend == "agy" and meta.get("mode") != "full")
@@ -976,6 +977,7 @@ class ActivityTail:
             # workers do both themselves.
             if verb == "lease" and starting:
                 self.wanted[body] = lease_options(text) if body == leases.QUIET else lease_count(text)
+                self.memory_wanted[body] = lease_memory(text)
                 self.grant()
             elif verb == "lease" and finished:
                 self.wanted.pop(body, None)     # it stopped waiting; it asks again if it still wants it
@@ -989,7 +991,8 @@ class ActivityTail:
         for resource, count in sorted(self.wanted.items()):
             try:
                 got = (take_slot(resource, self.jd.name, minutes=count["minutes"], kinds=count["kinds"])
-                       if isinstance(count, dict) else take_slot(resource, self.jd.name, count=count))
+                       if isinstance(count, dict)
+                       else take_slot(resource, self.jd.name, count=count, **self.memory_wanted.get(resource, {})))
             except OSError as e:
                 got = dict(ok=False, reason=f"lease file unavailable: {e}")
             if got["ok"] or got.get("unknown"):
@@ -2528,15 +2531,50 @@ def quiet_kinds():
     return [name for name, spec in CONFIG["resources"].items() if spec.get("quiet")]
 
 
-def take_slot(resource, holder, job=True, count=1, minutes=None, kinds=None):
+def memory_guard(resource, spec, need, floor=None):
+    """The check a lease of a resource with a memory floor (`min_free_gib`, `min_free_vram_gib`) must pass, for
+    leases.acquire: a reason while free memory now, less the estimates of holders granted in the last
+    `warmup_minutes` (their programs may not have loaded yet) and this request's own, would drop below the floor.
+    `floor` replaces the RAM floor for this request (a project that needs less). Memory that cannot be read
+    blocks nothing."""
+    import procinfo
+    checks = [("RAM", "gib", floor if floor is not None else spec.get("min_free_gib"), procinfo.free_ram_gib),
+              ("graphics memory", "vram_gib", spec.get("min_free_vram_gib"), procinfo.free_vram_gib)]
+    checks = [c for c in checks if c[2]]
+    if not checks:
+        return None
+    warmup = float(spec.get("warmup_minutes", 5)) * 60
+
+    def check(entries, now):
+        recent = [e for e in entries if now - (e.get("granted") or 0) < warmup]
+        for label, key, minimum, read in checks:
+            free = read()
+            if free is None:
+                continue
+            reserved = sum(float(e.get(key) or 0) for e in recent)
+            after = free - reserved - float(need.get(key) or 0)
+            if after < minimum:
+                held = ", ".join(f"{e.get('holder')} {float(e[key]):g} GiB, {fmt_secs(now - e['granted'])} ago"
+                                 for e in recent if e.get(key))
+                return (f"free {label} would drop to {max(after, 0):.1f} GiB, below the {float(minimum):g} GiB floor for "
+                        f"{resource} ({free:.1f} GiB free now" + (f"; still loading: {held}" if held else "")
+                        + (f"; this request {float(need[key]):g} GiB" if need.get(key) else "") + ")")
+        return None
+    return check
+
+
+def take_slot(resource, holder, job=True, count=1, minutes=None, kinds=None, gib=None, vram_gib=None, floor=None):
     if resource == leases.QUIET:
         kinds = kinds or quiet_kinds()
         return leases.quiet_acquire(
             DELEGATE_ROOT, CONFIG["resources"], holder, kinds, minutes, job=job, is_job_alive=job_running,
             blocked=lambda: sorted({p for k in kinds for p in owner_programs((CONFIG["resources"].get(k) or {}).get("yield_to"))}))
     spec = CONFIG["resources"].get(resource) or {}
+    need = dict(gib=gib if gib is not None else spec.get("default_gib"),
+                vram_gib=vram_gib if vram_gib is not None else spec.get("default_vram_gib"))
     return leases.acquire(DELEGATE_ROOT, CONFIG["resources"], resource, holder, job=job, count=count,
-                          is_job_alive=job_running, blocked=lambda: owner_programs(spec.get("yield_to")))
+                          is_job_alive=job_running, blocked=lambda: owner_programs(spec.get("yield_to")),
+                          need={k: v for k, v in need.items() if v}, memory=memory_guard(resource, spec, need, floor))
 
 
 def settle_slots():
@@ -2583,6 +2621,11 @@ def resource_rules(job):
               "prints NOT YET, do work that does not need the slot, then run it again. Release a slot as "
               "soon as you are done with it; anything you still hold is released when the job ends. "
               "If one task needs several slots of a resource at once, add --count N."]
+    floored = [name for name, spec in CONFIG["resources"].items() if spec.get("min_free_gib") or spec.get("min_free_vram_gib")]
+    if floored:
+        lines.append(f"{', '.join(floored)} also check{'s' if len(floored) == 1 else ''} free memory before granting: "
+                     "if you know roughly how much RAM (and graphics memory) your program will use, add --gib N "
+                     "(and --vram-gib N) to the lease command.")
     if quiet_kinds():
         lines.append(f"Only if your brief asks for a quiet window (nothing else compiling or running, for example "
                      f"a timing run): `{command} lease --job {job} quiet --max-minutes M` takes every slot of "
@@ -2621,7 +2664,8 @@ def cmd_lease(args):
         got = None
         if direct:
             try:
-                got = take_slot(resource, holder, job=is_job, count=count)
+                got = take_slot(resource, holder, job=is_job, count=count, gib=getattr(args, "gib", None),
+                                vram_gib=getattr(args, "vram_gib", None), floor=getattr(args, "floor", None))
             except OSError:
                 direct = False
         if got is None:
@@ -2936,13 +2980,17 @@ def slot_lines(now=None):
             stage[holder] = one_line(phase_info(jd)["phase"], 40) if jd is not None else None
         return f", {stage[holder]}" if stage[holder] else ""
 
+    def estimate(h):
+        parts = [f"{float(h[k]):g} GiB{' graphics' if k == 'vram_gib' else ''}" for k in ("gib", "vram_gib") if h.get(k)]
+        return ", " + " + ".join(parts) if parts else ""
+
     lines += quiet_lines(now, doing)
     queued = {}         # resource -> the quiet window queued on it
     for q in quiet_rows(now):
         for k in q["kinds"] if not q["granted"] else []:
             queued.setdefault(k, q["holder"])
     for r in leases.snapshot(DELEGATE_ROOT, CONFIG["resources"], job_running, now):
-        holders = ", ".join(f"{h['holder']} ({fmt_secs(now - (h['since'] or now))}{doing(h['holder'])})"
+        holders = ", ".join(f"{h['holder']} ({fmt_secs(now - (h['since'] or now))}{estimate(h)}{doing(h['holder'])})"
                             for h in r["held"]) or "free"
         line = f"  {r['name']} {len(r['held'])}/{r['slots']}: {holders}"
         if r["waiting"]:
@@ -2961,7 +3009,23 @@ def slot_lines(now=None):
             line += (f" | shared state put back {fmt_secs(now - last['restored'])} ago"
                      + (f" ({n} change{'s' if n != 1 else ''} undone)" if n else ""))
         lines.append(line)
+        memory = memory_state(CONFIG["resources"].get(r["name"]) or {})
+        if memory:
+            lines.append(f"    memory: " + "; ".join(
+                f"{m['free']:.1f} GiB {m['label']} free (floor {m['floor']:g})" if m["free"] is not None
+                else f"{m['label']} unreadable (floor {m['floor']:g})" for m in memory))
     return lines
+
+
+def memory_state(spec):
+    """[{label, free GiB or None, floor}] for the memory floors a resource has."""
+    import procinfo
+    found = []
+    for label, key, read in (("RAM", "min_free_gib", procinfo.free_ram_gib),
+                             ("graphics memory", "min_free_vram_gib", procinfo.free_vram_gib)):
+        if spec.get(key):
+            found.append(dict(label=label, free=read(), floor=float(spec[key])))
+    return found
 
 
 def slots_data(now=None):
@@ -2986,7 +3050,8 @@ def slots_data(now=None):
         resources.append(dict(
             name=r["name"], slots=r["slots"], free=r["slots"] - len(r["held"]),
             held=[dict(slot=h.get("slot"), holder=h.get("holder"), since=h.get("since"), value=h.get("value"),
-                       stage=doing(h.get("holder"))) for h in r["held"]],
+                       stage=doing(h.get("holder")), gib=h.get("gib"), vram_gib=h.get("vram_gib")) for h in r["held"]],
+            memory=memory_state(CONFIG["resources"].get(r["name"]) or {}),
             waiting=[dict(holder=w.get("holder"), since=w.get("since")) for w in r["waiting"]],
             closed_for_owner=owner_programs((CONFIG["resources"].get(r["name"]) or {}).get("yield_to")),
             shared_state_saved=r.get("baseline"),
@@ -3833,6 +3898,11 @@ def main():
     le.add_argument("--as", dest="holder", help="holder name when not running inside a job")
     le.add_argument("--wait", type=float)
     le.add_argument("--count", type=int, default=1, help="how many slots of the resource (all or none)")
+    le.add_argument("--gib", type=float, help="RAM this work will use, in GiB (default: the resource's default_gib)")
+    le.add_argument("--vram-gib", type=float, dest="vram_gib",
+                    help="graphics memory this work will use, in GiB (default: the resource's default_vram_gib)")
+    le.add_argument("--floor", type=float,
+                    help="the free-RAM floor this work needs, in GiB, instead of the resource's min_free_gib")
     le.add_argument("--max-minutes", type=float, help="quiet only: how long the window lasts; it ends by itself then")
     le.add_argument("--kinds", help="quiet only: the resources to reserve, comma-separated (default: those marked "
                                     "\"quiet\": true in the config)")

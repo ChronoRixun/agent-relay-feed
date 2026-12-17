@@ -53,6 +53,8 @@ python delegate.py cancel <job_id>
   ([BACKENDS](BACKENDS.md)).
 - Antigravity (`agy-*`) jobs in `--mode write` take `--agy-mode accept-edits` for edits without commands instead of
   the default `auto` ([BACKENDS](BACKENDS.md#google-antigravity)).
+- `lease` takes `--gib N`, `--vram-gib N` and `--floor N` for a resource with a memory floor
+  ([SLOTS](SLOTS.md#memory-floors)).
 - Codex jobs take `--mcp <server>` (repeatable) to switch on one MCP server from your Codex config for that job only.
   Only servers listed in `codex_mcp_on_request` are accepted; a follow-up with `--resume` keeps the servers its
   session started with ([BACKENDS](BACKENDS.md)).
