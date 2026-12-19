@@ -2,7 +2,8 @@
 
 [Back to the README](../README.md)
 
-To use it from inside Google Antigravity instead, see [ANTIGRAVITY](ANTIGRAVITY.md).
+To use it from inside Google Antigravity instead, see [ANTIGRAVITY](ANTIGRAVITY.md). To let Codex write to your Claude
+sessions, see [CODEX](CODEX.md).
 
 ## As a Claude Code plugin
 

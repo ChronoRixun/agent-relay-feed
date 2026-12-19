@@ -77,6 +77,7 @@ All documentation:
 | [FEED](docs/FEED.md) | Feed, mission control, Orbit, review page, PIN, alerts, Claude Code subagents |
 | [BACKENDS](docs/BACKENDS.md) | Codex, Kimi, Nous Portal, Claude API credits, Google Antigravity, profiles |
 | [ANTIGRAVITY](docs/ANTIGRAVITY.md) | Using the relay from inside Antigravity |
+| [CODEX](docs/CODEX.md) | Messaging a Claude session from Codex |
 | [SLOTS](docs/SLOTS.md) | Shared resources, shared state, giving way to the owner |
 | [CONFIG](docs/CONFIG.md) | The optional config file, key by key |
 | [INTERNALS](docs/INTERNALS.md) | Job storage, the detached runner, how stages are read |

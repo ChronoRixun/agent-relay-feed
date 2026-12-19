@@ -107,6 +107,27 @@ for both commands when the flag is not given, and a follow-up with `--resume` ke
 shows the owner beside each running job (`(for <name>)`). Claude Code subagents are not tied to an owner and are
 reported as before.
 
+### Messages between sessions
+
+```sh
+python delegate.py message --to supervisor --from reviewer "Is the build slot free after your run?"
+python delegate.py reply <message_id> "Yes, in about ten minutes."
+python delegate.py mail                             # who is waiting for messages, and the latest ones
+python delegate.py mail <message_id> --wait 240     # one message and its reply
+python delegate.py wait --any --owner supervisor --listen --wait 43200
+```
+
+Any session or program on this computer can write to the session that waits under a name. `wait --any --owner <name>`
+returns with each message to that name once, and with each answer to a message sent under it; a plain `wait --any` never
+takes messages. `--listen` keeps it waiting for them when no job is running. `message` says whether the name is being
+waited under now, and points out a name no recent job has used; unread messages show on `board` for a week.
+`--file F` (or `-`) reads the text from a file, which avoids shell quoting, and `message --wait N` also waits for the
+reply. A message has one reply; write a new message to go on.
+
+The sender is `--from`, else `DELEGATE_OWNER`, else `codex` inside Codex. A worker always signs with its job id. Names
+are not proof of anything: the text is shown with every line marked `|`, as another agent's words that approve nothing.
+[CODEX](CODEX.md) describes writing to a Claude session from Codex.
+
 ## Queues and automatic resume
 
 ```sh

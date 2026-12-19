@@ -5,6 +5,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shlex
 import sys
@@ -204,6 +205,7 @@ Reply with:
 5. The `REPORT FILE`, `PROGRESS NOTES` and `ACTIVITY LOG` paths exactly as printed, so the caller can find them later.
 """
 
+CODEX_SKILL = "message-claude"
 OVERRIDES = "agent-overrides.json"
 FRONT = re.compile(r"^(description|model):[ \t]*(.*)$", re.M)
 
@@ -295,6 +297,11 @@ def generate(spec, home=None, delegate=None, python=None, *, plugin=False):
         effort_note=f"Always pass `--effort {effort}` for this variant." if "effort" in spec
                     else "Use the profile default unless the caller requests an override.",
         sandbox_note=SANDBOX_NOTE[prof["backend"]])
+    return stamp(text)
+
+
+def stamp(text):
+    """The text with a checksum line, so that later installs can tell it from one the user changed."""
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     # Keep YAML frontmatter first; the checksum covers the whole definition except its marker.
     end = text.index("\n---\n", 4) + len("\n---\n")
@@ -310,7 +317,43 @@ def is_generated(text):
     return hashlib.sha256(body.encode("utf-8")).hexdigest() == match.group(1)
 
 
+def codex_skill(home=None, delegate=None, *, uninstall=False, force=False):
+    """Install (or remove) the skill that lets Codex message Claude sessions, with this bridge's path filled in.
+    Returns False when a file that is not ours stays as it is."""
+    root = Path(home) / ".codex" if home else Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    path = root / "skills" / CODEX_SKILL / "SKILL.md"
+    if path.is_symlink() or path.parent.is_symlink():
+        print(f"refused symlink: {path}")
+        return False
+    exists = path.exists()
+    old = path.read_text(encoding="utf-8") if exists else ""
+    if exists and not is_generated(old) and not force:
+        print(f"kept user-modified/unmanaged file: {path} (use --force to override)")
+        return False
+    if uninstall:
+        if exists:
+            path.unlink()
+            if not any(path.parent.iterdir()):
+                path.parent.rmdir()
+            print("removed", path)
+        return True
+    delegate = DELEGATE if delegate is None else Path(delegate)
+    command = " ".join(f'"{p}"' if " " in p else p for p in (Path(sys.executable).as_posix(), delegate.resolve().as_posix()))
+    if command.startswith('"'):
+        command = "& " + command        # PowerShell runs a quoted program only after &
+    template = Path(__file__).resolve().parent / "codex" / "skills" / CODEX_SKILL / "SKILL.md"
+    text = stamp(template.read_text(encoding="utf-8").replace("{command}", command))
+    if old == text:
+        print("unchanged", path)
+        return True
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    print("wrote", path)
+    return True
+
+
 def main(argv=None, *, home=None, delegate=None):
+    user_home = home
     home = Path.home() if home is None else Path(home)
     agents = home / ".claude" / "agents"
     ap = argparse.ArgumentParser(description=__doc__)
@@ -322,7 +365,13 @@ def main(argv=None, *, home=None, delegate=None):
     ap.add_argument("--keep-description", action="store_true",
                     help="before replacing a file, save its own description and relay model to "
                          f"~/.claude/delegate/{OVERRIDES}, so this and later installs keep them")
+    ap.add_argument("--codex-skill", action="store_true",
+                    help=f"only install (or with --uninstall remove) the {CODEX_SKILL} skill for Codex")
     args = ap.parse_args(argv)
+    if args.codex_skill:
+        if args.only or args.list or args.keep_description:
+            ap.error("--codex-skill goes only with --uninstall and --force")
+        return 0 if codex_skill(user_home, delegate, uninstall=args.uninstall, force=args.force) else 1
     names = {n for group in (args.only or []) for n in group.split(",")}
     unknown = names - {s["name"] for s in SPECS}
     if unknown:
