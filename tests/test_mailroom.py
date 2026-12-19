@@ -161,6 +161,15 @@ class MailTests(unittest.TestCase):
             self.assertEqual(M.take_unread(self.td, "a"), [])
 
 
+class OutputTests(unittest.TestCase):
+    def test_output_after_the_reader_left_may_hold_any_character(self):
+        gone = SimpleNamespace(write=lambda text: (_ for _ in ()).throw(OSError(22, "reader left")))
+        with patch.object(D.sys, "stdout", gone):
+            D.out("first")
+            D.out("a \u2192 b")
+            D.sys.stdout.close()
+
+
 class CodexSkillTests(unittest.TestCase):
     def install(self, home, *args):
         with contextlib.redirect_stdout(io.StringIO()):

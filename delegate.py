@@ -248,7 +248,7 @@ def out(text=""):
         sys.stdout.write(text + "\n")
         sys.stdout.flush()
     except OSError:  # reader went away (e.g. piped into `head`); Windows reports EINVAL
-        sys.stdout = open(os.devnull, "w")
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")     # what follows may hold any character
 
 
 def load_json(path, default=None):
