@@ -258,6 +258,23 @@ your Kimi settings.
 `clean-tmp --finished` does so for every finished job. Links inside it (junctions, symbolic links) are removed without
 touching what they point to.
 
+## Old jobs: `prune` and `keep`
+
+Job folders pile up: a worker's temp folder alone can hold gigabytes. `python delegate.py prune --days 7` lists what
+pruning would do, and changes nothing; add `--list` to name every job, `--delete` to do it. A finished job
+older than that is deleted unless something still needs it:
+
+- it was marked with `python delegate.py keep <job_id>` (`keep <job_id> --undo` lets it go again): kept whole;
+- a git repository or worktree sits inside it: kept whole, since its commits may exist nowhere else;
+- a note points into its temp folder (`<job_id>/tmp/...`): kept whole;
+- a newer job that is kept resumes it, directly or along a chain, or a note names it: its record (prompt, result,
+  events) stays, and only its temp folder is emptied.
+
+Notes are the `.md` and `.txt` files under `prune_note_dirs` ([CONFIG](CONFIG.md#jobs)). Jobs that have not finished, or
+finished within the period, are never touched, and every job is checked again just before it is. Each one deleted or
+emptied is a line in `~/.claude/delegate/prune.log`. With `job_retention_days` set, `run` starts this once a day in
+the background (never while a quiet window is held); the report files under `agents/<profile>/` stay.
+
 ## Long commands: `bg`
 
 An agent that must run something for a long time (a boot loop, a bulk delete, a soak test) should not keep a

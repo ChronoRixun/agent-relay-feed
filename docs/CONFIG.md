@@ -72,6 +72,8 @@ See [FEED](FEED.md#alerts).
 | `checkpoint_minutes` | `10` | Minutes before a job's time limit at which the worker is told to wrap up; `0` = no warning. |
 | `ask_wait_seconds` | `240` | How long one worker `ask` command waits for an answer before telling the worker to run it again. Keep it under the longest time the agent's shell tool lets one command run. |
 | `queue_max_running` | `3` | Queued jobs start only while fewer relay jobs than this are running. |
+| `job_retention_days` | `0` | Finished jobs older than this many days are pruned once a day, in the background, when `run` starts a job; `0` = never. What is kept is in [CLI](CLI.md#old-jobs-prune-and-keep); `prune --days N` runs it by hand. |
+| `prune_note_dirs` | `[]` | Where your notes are, so a job they name keeps its record: folders (read three folders deep), note files, or wildcards of either, such as `"~/projects/*/notes"` or `"~/projects/*/*.md"`. Point it at notes, not whole project trees. |
 | `auto_resume` | `1` | How many times a job that died of a connection error is resumed automatically; `0` = never. |
 | `guard_enabled` | `true` | Flag installs, publishing commands and read-only violations when a job ends. |
 | `guard_patterns` | `[]` | Extra guard rules: `[{"pattern": "<regex>", "text": "<what it means>"}]`. |

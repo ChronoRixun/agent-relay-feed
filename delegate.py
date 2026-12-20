@@ -53,6 +53,7 @@ import leases
 import mailroom
 import notify
 import results
+import retention
 from workerjob import WorkerJob
 from delegate_config import (CONFIG, TRANSIENT, ignored_activity_path, lease_count, lease_memory, lease_options, normalize_path,
                              repetition, shorten_paths, worker_command)
@@ -415,7 +416,7 @@ def clean_temp(jd):
     if folder.resolve().parent != Path(jd).resolve():
         raise ValueError(f"{folder} is not inside {jd}; not deleting it")
     files, size = temp_left(jd)
-    shutil.rmtree(folder)       # Python 3.8+ removes a junction inside without following it
+    retention.rmtree(folder)    # removes a junction inside without following it, and read-only files
     return files, size
 
 
@@ -440,6 +441,111 @@ def cmd_clean_tmp(args):
             out(f"CLEANED {jd.name}: {files} file{'s' if files != 1 else ''} ({size / 1048576:.1f} MB)")
     if args.finished:
         out(f"Removed {total_files} files ({total_size / 1048576:.1f} MB) from finished jobs' temp folders.")
+
+
+PRUNE_STAMP = "prune.json"
+
+
+def prune_plan(days):
+    """The retention plan for every job folder, with the notes under prune_note_dirs read for job ids."""
+    named, into_tmp = retention.note_refs(CONFIG["prune_note_dirs"], skip=[JOBS_ROOT, DELEGATE_ROOT])
+    return retention.plan(JOBS_ROOT, days, effective_status, TERMINAL, named, into_tmp)
+
+
+def cmd_prune(args):
+    days = args.days if args.days is not None else CONFIG["job_retention_days"]
+    if not days:
+        sys.exit("error: give --days N, or set job_retention_days in the config")
+    if days < 1:
+        sys.exit("error: --days must be at least 1")
+    lock = DELEGATE_ROOT / "prune.lock"
+    if args.delete or args.auto:
+        DELEGATE_ROOT.mkdir(parents=True, exist_ok=True)
+        if not retention.acquire_lock(lock):
+            if args.auto:
+                return
+            sys.exit(f"error: another prune is running ({lock} exists)")
+    try:
+        rows = prune_plan(days)
+        if args.auto or args.delete:
+            done = retention.apply(rows, JOBS_ROOT, DELEGATE_ROOT / "pruning", DELEGATE_ROOT / "prune.log",
+                                   effective_status, TERMINAL, clean_temp)
+            save_json(DELEGATE_ROOT / PRUNE_STAMP, dict(last=time.time(), days=days, deleted=done["deleted"],
+                                                        emptied=done["emptied"], bytes=done["bytes"],
+                                                        skipped=len(done["skipped"])))
+            if args.auto:
+                return
+            for job, why in done["skipped"]:
+                out(f"SKIPPED {job}: {why}")
+            out(f"Deleted {done['deleted']} job folder{'s' if done['deleted'] != 1 else ''} and emptied "
+                f"{done['emptied']} temp folder{'s' if done['emptied'] != 1 else ''}: "
+                f"{done['bytes'] / 2**30:.2f} GiB freed. Each one is listed in {DELEGATE_ROOT / 'prune.log'}.")
+            return
+    finally:
+        if args.delete or args.auto:
+            try:
+                lock.unlink()
+            except OSError:
+                pass
+    sizes = {}
+    for r in rows:
+        if r["action"] == "delete":
+            sizes[r["job"]] = retention.folder_size(JOBS_ROOT / r["job"])
+        elif r["action"] == "empty-tmp":
+            sizes[r["job"]] = retention.folder_size(JOBS_ROOT / r["job"] / TEMP_DIR)
+    if args.list:
+        for r in rows:
+            if r["action"] != "keep" or not r["reason"].startswith(("not finished", "finished within")):
+                size = f" {sizes[r['job']] / 1048576:.1f} MB" if r["job"] in sizes else ""
+                out(f"{r['action'].upper():9} {r['job']}{size} ({r['reason']})")
+    deleting = [r for r in rows if r["action"] == "delete"]
+    emptying = [r for r in rows if r["action"] == "empty-tmp"]
+    gib = lambda rs: sum(sizes[r["job"]] for r in rs) / 2**30
+    out(f"Of {len(rows)} job folders, with finished jobs kept for {days:g} days:")
+    out(f"  delete {len(deleting)} job folders ({gib(deleting):.2f} GiB)")
+    out(f"  empty the temp folder of {len(emptying)} jobs kept for their record ({gib(emptying):.2f} GiB)")
+    kept = {}
+    for r in rows:
+        if r["action"] == "keep":
+            kept[r["reason"]] = kept.get(r["reason"], 0) + 1
+    if kept:
+        out("  keep " + "; ".join(f"{n} {why}" for why, n in sorted(kept.items(), key=lambda kv: -kv[1])))
+    if not CONFIG["prune_note_dirs"]:
+        out("  (no prune_note_dirs configured: jobs your notes name are not looked for)")
+    if deleting or emptying:
+        out("Nothing was changed. Run it again with --delete to do this.")
+
+
+def cmd_keep(args):
+    if not re.fullmatch(r"[\w.-]+", args.job) or args.job.strip(".") == "":
+        sys.exit(f"error: not a job id: {args.job!r}")
+    jd = job_dir(args.job)
+    flag = jd / retention.KEEP_FLAG
+    if args.undo:
+        flag.unlink(missing_ok=True)
+        out(f"ok: {jd.name} may be pruned again once it is old enough.")
+    else:
+        flag.write_text("kept by the owner\n", encoding="utf-8")
+        out(f"ok: {jd.name} is kept whole; `prune` will not touch it.")
+
+
+def maybe_auto_prune():
+    """Start the daily prune in the background when job_retention_days is set and a day has passed. Never
+    while a quiet window is held (deleting many files is disk work a timing-sensitive test would feel)."""
+    days = CONFIG["job_retention_days"]
+    if not days:
+        return
+    stamp = DELEGATE_ROOT / PRUNE_STAMP
+    last = (load_json(stamp, {}) or {}).get("last", 0)
+    if time.time() - (last if isinstance(last, (int, float)) else 0) < 86400:
+        return
+    if (DELEGATE_ROOT / "prune.lock").exists() or any(q.get("granted") for q in quiet_rows()):
+        return
+    try:
+        save_json(stamp, dict(load_json(stamp, {}) or {}, last=time.time(), started=time.time()))
+        spawn_detached([sys.executable, str(Path(__file__).resolve()), "prune", "--auto"], DELEGATE_ROOT)
+    except OSError:
+        pass
 
 
 def job_title(meta, job_id):
@@ -1875,6 +1981,7 @@ def cmd_run(args):
         spawn_runner(jd, meta)
         out(f"STARTED: {jd.name} ({args.profile} = {meta['label']}, effort={meta['effort']}, mode={args.mode}"
             + (f", mcp={','.join(meta['mcp'])}" if meta.get("mcp") else "") + ")")
+    maybe_auto_prune()
     wait_for(jd, args.wait)
 
 
@@ -2075,22 +2182,26 @@ def spawn_runner(jd, meta):
     worker with it. So it starts through WMI first, which leaves no link to the caller, then tries
     breakaway, and only then starts inside the job and says so in the report."""
     runner = [sys.executable, str(Path(__file__).resolve()), "_runner", str(jd)]
+    (jd / "detach.txt").write_text(spawn_detached(runner, meta["cwd"]), encoding="utf-8")
+
+
+def spawn_detached(cmd, cwd):
+    """Start cmd with no window, outside the caller's process tree where it can. Returns how: "wmi",
+    "breakaway", "in-job" (Windows) or "new-session"."""
     kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-              close_fds=True, cwd=meta["cwd"])
+              close_fds=True, cwd=str(cwd))
     if os.name == "nt":
         base = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-        detach = "wmi" if CONFIG["detach_via_wmi"] and spawn_via_wmi(runner, meta["cwd"]) else None
-        if detach is None:
-            try:
-                subprocess.Popen(runner, creationflags=base | CREATE_BREAKAWAY_FROM_JOB, **kw)
-                detach = "breakaway"
-            except OSError:
-                subprocess.Popen(runner, creationflags=base, **kw)
-                detach = "in-job"
-    else:
-        subprocess.Popen(runner, start_new_session=True, **kw)
-        detach = "new-session"
-    (jd / "detach.txt").write_text(detach, encoding="utf-8")
+        if CONFIG["detach_via_wmi"] and spawn_via_wmi(cmd, cwd):
+            return "wmi"
+        try:
+            subprocess.Popen(cmd, creationflags=base | CREATE_BREAKAWAY_FROM_JOB, **kw)
+            return "breakaway"
+        except OSError:
+            subprocess.Popen(cmd, creationflags=base, **kw)
+            return "in-job"
+    subprocess.Popen(cmd, start_new_session=True, **kw)
+    return "new-session"
 
 
 # ---------------------------------------------------------------- queue and auto-resume
@@ -4196,6 +4307,16 @@ def main():
     ct.add_argument("job", nargs="?")
     ct.add_argument("--finished", action="store_true", help="every finished job's temp folder")
     ct.set_defaults(fn=cmd_clean_tmp)
+    pr = sub.add_parser("prune", help="list (or with --delete, remove) finished jobs older than N days that nothing still needs")
+    pr.add_argument("--days", type=float, help="keep finished jobs this many days (default: job_retention_days)")
+    pr.add_argument("--delete", action="store_true", help="do it; without this nothing is changed")
+    pr.add_argument("--list", action="store_true", help="name every job it would delete, empty or keep for a reason of its own")
+    pr.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)
+    pr.set_defaults(fn=cmd_prune)
+    kp = sub.add_parser("keep", help="keep a job whole: `prune` never touches it")
+    kp.add_argument("job")
+    kp.add_argument("--undo", action="store_true")
+    kp.set_defaults(fn=cmd_keep)
     rv = sub.add_parser("reviewed", help="mark a finished job as reviewed, so it no longer counts as needing a look")
     rv.add_argument("job")
     rv.add_argument("--undo", action="store_true")

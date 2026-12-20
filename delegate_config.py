@@ -46,6 +46,9 @@ DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 claude_api_monthly_usd=0,
                 # Minutes before a job's time limit at which the worker is told to wrap up (0 = no warning).
                 checkpoint_minutes=10,
+                # Finished jobs older than this many days are pruned once a day (see retention.py and
+                # `delegate.py prune`); 0 = never. Notes under prune_note_dirs that name a job keep its record.
+                job_retention_days=0, prune_note_dirs=[],
                 # Queued jobs (run --after) start only while fewer than this many relay jobs run.
                 queue_max_running=3,
                 # How many times a job that died of a connection error is resumed on its own (0 = never).
@@ -103,6 +106,8 @@ def _valid(key, value):
         return isinstance(value, str) and (value == "" or len(value) >= 4)
     if key in ("queue_max_running", "auto_resume"):
         return type(value) is int and (1 <= value <= 16 if key == "queue_max_running" else 0 <= value <= 3)
+    if key == "job_retention_days":
+        return type(value) in (int, float) and math.isfinite(value) and (value == 0 or 1 <= value <= 3650)
     if key == "codex_exec_yield_ms":
         return type(value) is int and 0 <= value <= 3600000
     if key in ("claude_agents_enabled", "codex_agents_enabled"):
@@ -138,7 +143,7 @@ def _valid(key, value):
     if key == "claude_api_max_denials":
         return type(value) is int and 0 <= value <= 100
     if key in ("job_path_roots", "activity_ignore_paths", "codex_mcp_allow", "codex_mcp_on_request", "codex_plugins_allow", "guard_allow_dirs",
-               "claude_api_allowed_tools",
+               "claude_api_allowed_tools", "prune_note_dirs",
                "claude_agents_projects", "codex_agents_projects", "claude_api_mcp_allow"):
         return _strings(value)
     if key == "resources":
