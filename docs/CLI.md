@@ -277,6 +277,7 @@ shared resources it needs, notes on what was planned, designed or discussed, and
 | `plan status <card> "<a few words>"` | One line on where it stands, shown on the card; no text clears it |
 | `plan start <card>` | A session has started on its own card: it moves to *Running* |
 | `plan done <card> [--note N]` | Its work is finished: it shows under *Done* for 7 days and stays in the history |
+| `plan unlink <card> [--why W]` | It was linked to the wrong job: it waits again, and the job is not touched |
 | `plan drop <card> [--why W]` | Take it off the plan |
 | `run <agent> ... --card <card>` | Start it: the job takes the card's title, and the card follows the job |
 
@@ -285,7 +286,9 @@ Claude Code session is building: it keeps its place in the order so everything p
 offered, and its session moves it on with `plan start` and `plan done`. A card started with `run --card` follows its
 job instead, and is done when the job is.
 
-A card is named by its id (`c-...`) or its place among the waiting cards (`2` or `#2`). `--by NAME` (before the
+A card is named by its id (`c-...`), which `plan` lists. Its number is only its place at that moment: it changes when
+another card starts, finishes or is moved, so a command that changes a card or starts a job from it refuses a number and
+says which card has it now. Only `plan show` takes one (`2` or `#2`). `--by NAME` (before the
 subcommand; default `$DELEGATE_OWNER`) is who the history says made the change. Nothing starts a card but `run --card`.
 Whenever queued jobs are checked (a job ends, `wait --any`, `run`, a running feed), the bridge looks at the first card
 that is neither held nor a session card: if a relay slot is free, no queued job waits, no quiet window is held and the resources the card needs

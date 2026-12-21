@@ -89,15 +89,21 @@ def waiting(data):
     return [c for c in data["cards"] if c.get("state") in WAITING]
 
 
-def find(data, ref):
-    """A card by its id, or by its place among the waiting cards ("2" or "#2"). ValueError if none."""
+def find(data, ref, by_place=False):
+    """A card by its id. ValueError if there is none. Only something that just shows a card may ask by_place, for
+    its place among the waiting cards ("2" or "#2"): places move whenever a card leaves the board or is reordered,
+    and jobs started "from #3" were once linked to the cards that had just moved up to #3."""
     ref = str(ref or "").strip()
     if re.fullmatch(r"#?\d{1,3}", ref):
         cards = waiting(data)
         n = int(ref.lstrip("#"))
-        if 1 <= n <= len(cards):
-            return cards[n - 1]
-        raise ValueError(f"there is no card #{n}: {len(cards)} card{'s' if len(cards) != 1 else ''} waiting")
+        card = cards[n - 1] if 1 <= n <= len(cards) else None
+        if card is None:
+            raise ValueError(f"there is no card #{n}: {len(cards)} card{'s' if len(cards) != 1 else ''} waiting")
+        if by_place:
+            return card
+        raise ValueError(f"use the card's id, not its number: numbers change when cards move. #{n} is now "
+                         f"{card['id']} ({card.get('title')}); if that is the one you mean, use that id")
     for c in data["cards"]:
         if c["id"] == ref:
             return c
@@ -243,7 +249,8 @@ def drop(root, ref, by, why="", now=None):
     with editing(root) as data:
         card = find(data, ref)
         if card.get("state") == "started":
-            raise ValueError(f"{card['id']} has started as {card.get('job')}; cancel the job instead")
+            raise ValueError(f"{card['id']} has started as {card.get('job')}; cancel the job instead, or if that is "
+                             f"not this card's job: plan unlink {card['id']}")
         if card.get("state") in ("done", "dropped"):
             raise ValueError(f"{card['id']} is already {card.get('state')}")
         card.update(state="dropped", updated=now, dropped_why=_one_line(why, 300) or None)
@@ -300,7 +307,8 @@ def finish(root, ref, by, note="", now=None):
     with editing(root) as data:
         card = find(data, ref)
         if card.get("state") == "started":
-            raise ValueError(f"{card['id']} runs as {card.get('job')}; it is done when its job is (mark the job reviewed)")
+            raise ValueError(f"{card['id']} runs as {card.get('job')}; it is done when its job is (mark the job "
+                             f"reviewed), or if that is not this card's job: plan unlink {card['id']}")
         if card.get("state") in ("done", "dropped"):
             raise ValueError(f"{card['id']} is already {card.get('state')}")
         card.update(state="done", done_at=now, updated=now, done_note=_one_line(note, 300) or None)
@@ -308,6 +316,22 @@ def finish(root, ref, by, note="", now=None):
         card.pop("nudged", None)
         _log(data, card, by, "done" + (f": {_one_line(note, 160)}" if note else ""), now)
         return dict(card)
+
+
+def unlink(root, ref, by, why="", now=None):
+    """Undo a wrong `run --card`: the card forgets the job and waits again where it was. The job is not touched, so
+    one that still runs goes on. Returns (card, the job it was linked to)."""
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        card = find(data, ref)
+        if card.get("state") != "started":
+            raise ValueError(f"{card['id']} is {card.get('state')}, not linked to a job")
+        job = card.pop("job", None)
+        card.pop("started", None)
+        card.pop("nudged", None)
+        card.update(state="planned", updated=now)
+        _log(data, card, by, f"unlinked from {job}" + (f": {_one_line(why, 160)}" if why else ""), now)
+        return dict(card), job
 
 
 def check_startable(root, ref):

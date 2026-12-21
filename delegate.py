@@ -590,7 +590,7 @@ def cmd_plan(args):
             return
         if action == "show":
             data = planboard.load(root)
-            card = planboard.find(data, args.card)
+            card = planboard.find(data, args.card, by_place=True)
             out(_card_line(data, card))
             for key in ("session", "status", "brief", "agent", "cwd", "owner", "done_note"):
                 if card.get(key):
@@ -647,6 +647,10 @@ def cmd_plan(args):
         elif action == "drop":
             card = planboard.drop(root, args.card, by, args.why or "")
             out(f"DROPPED: {card['id']}: {card['title']}")
+        elif action == "unlink":
+            card, job = planboard.unlink(root, args.card, by, args.why or "")
+            out(f"UNLINKED: {card['id']}: {card['title']} waits again at #{planboard.place(planboard.load(root), card)}. "
+                f"{job} is untouched" + (" and still runs." if job_running(job) else "."))
         elif action == "status":
             card = planboard.set_status(root, args.card, " ".join(args.text), by)
             out(f"STATUS: {card['id']}: {card.get('status') or '(cleared)'}")
@@ -2078,6 +2082,7 @@ def cmd_run(args):
         try:
             planboard.started(DELEGATE_ROOT, card["id"], jd.name, owner or os.environ.get("DELEGATE_OWNER") or "run")
             meta["card"] = card["id"]
+            out(f"CARD: {card['id']} {card['title']}")
         except (ValueError, OSError) as e:
             out(f"NOTE: the job runs, but plan card {card['id']} could not be marked started: {e}")
     if owner or card or prof["backend"] == "codex":
@@ -4374,7 +4379,7 @@ def main():
                    help="Codex profiles: start now even while a quiet window is held (new Codex jobs otherwise "
                         "wait for it to end)")
     r.add_argument("--resume", metavar="JOB_ID")
-    r.add_argument("--card", help="the plan board card this job starts (its id or place, #1); marks it started")
+    r.add_argument("--card", help="the plan board card this job starts, by its id (c-...); marks it started")
     r.add_argument("--after", action="append", metavar="JOB_ID",
                    help="queue this job until that job (or agent-<id> Claude subagent) has ended; repeatable")
     r.add_argument("--after-ok", action="store_true",
@@ -4517,7 +4522,9 @@ def main():
     ct.add_argument("job", nargs="?")
     ct.add_argument("--finished", action="store_true", help="every finished job's temp folder")
     ct.set_defaults(fn=cmd_clean_tmp)
-    pl = sub.add_parser("plan", help="the plan board: planned work in the order it should start (see `plan -h`)")
+    pl = sub.add_parser("plan", help="the plan board: planned work in the order it should start (see `plan -h`)",
+                        description="Planned work in the order it should start. Name a card by its id (c-...): the numbers "
+                                    "in the list change whenever a card moves, so only `plan show` takes one.")
     pl.add_argument("--by", help="who is changing it (default: $DELEGATE_OWNER, else cli)")
     pls = pl.add_subparsers(dest="plan_cmd")
     p_list = pls.add_parser("list", help="the waiting cards in order (the default)")
@@ -4540,11 +4547,11 @@ def main():
     p_add.add_argument("--at", type=int, help="put it at this place (1 = next)")
     card_fields(p_add)
     p_edit = pls.add_parser("edit", help="change a card's fields")
-    p_edit.add_argument("card", help="card id, or its place (#2)")
+    p_edit.add_argument("card", help="card id (c-...)")
     p_edit.add_argument("--title")
     card_fields(p_edit)
     p_show = pls.add_parser("show", help="one card with its notes and history")
-    p_show.add_argument("card")
+    p_show.add_argument("card", help="card id, or its number now (#2)")
     p_move = pls.add_parser("move", help="move a waiting card to another place")
     p_move.add_argument("card")
     p_move.add_argument("--to", type=int, required=True, help="its new place (1 = next)")
@@ -4566,6 +4573,9 @@ def main():
     p_done = pls.add_parser("done", help="the card's work is finished: it shows under Done and stays in the history")
     p_done.add_argument("card")
     p_done.add_argument("--note", help="what came of it (a commit, a release, a link)")
+    p_unlink = pls.add_parser("unlink", help="the card was linked to the wrong job: it waits again, the job is untouched")
+    p_unlink.add_argument("card")
+    p_unlink.add_argument("--why")
     p_drop = pls.add_parser("drop", help="take a card off the plan")
     p_drop.add_argument("card")
     p_drop.add_argument("--why")

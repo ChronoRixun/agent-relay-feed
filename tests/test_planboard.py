@@ -53,10 +53,10 @@ class CardTests(Base):
         c = P.add(self.td, "Urgent", "owner", at=1)
         data = P.load(self.td)
         self.assertEqual([x["title"] for x in P.waiting(data)], ["Urgent", "First", "Second"])
-        self.assertEqual(P.find(data, "#3")["needs"], ["build", "game"])
+        self.assertEqual(P.find(data, "#3", by_place=True)["needs"], ["build", "game"])
         P.move(self.td, b["id"], 1, "owner")
         self.assertEqual([x["title"] for x in P.waiting(P.load(self.td))], ["Second", "Urgent", "First"])
-        P.hold(self.td, "1", True, "owner")
+        P.hold(self.td, b["id"], True, "owner")
         self.assertEqual(P.next_card(P.load(self.td))["title"], "Urgent")      # a held card is skipped
         P.ask(self.td, c["id"], "Is the build slot needed?", "supervisor")
         self.assertIsNone(P.next_card(P.load(self.td)))                         # the next card waits for its answer
@@ -83,7 +83,7 @@ class CardTests(Base):
             with self.assertRaises(ValueError):
                 P.add(self.td, by="x", **bad)
         with self.assertRaises(ValueError):
-            P.find(P.load(self.td), "#9")
+            P.find(P.load(self.td), "#9", by_place=True)
 
 
 class SessionCardTests(Base):
@@ -96,7 +96,7 @@ class SessionCardTests(Base):
         self.assertEqual(D.offer_next_card()["id"], job["id"])
         P.set_status(self.td, work["id"], "  waiting on the build\n", "supervisor")
         self.assertEqual(P.find(P.load(self.td), work["id"])["status"], "waiting on the build")
-        P.begin(self.td, "1", "release-2")
+        P.begin(self.td, work["id"], "release-2")
         card = P.find(P.load(self.td), work["id"])
         self.assertEqual(card["state"], "working")
         self.assertEqual(P.place(P.load(self.td), card), None)      # no longer in the order
@@ -118,11 +118,47 @@ class SessionCardTests(Base):
         out = self.cli("plan")
         self.assertIn("session: Release 2", out)
         self.assertIn("- planning", out)
-        self.assertIn("STATUS", self.cli("plan", "status", "1", "needs", "the", "owner's", "go"))
-        self.assertIn("WORKING", self.cli("plan", "start", "1"))
+        card = P.load(self.td)["cards"][0]["id"]
+        self.assertIn("STATUS", self.cli("plan", "status", card, "needs", "the", "owner's", "go"))
+        self.assertIn("WORKING", self.cli("plan", "start", card))
         self.assertIn("WORKING ON (session cards):", self.cli("plan"))
-        self.assertIn("DONE", self.cli("plan", "done", "c-" + P.load(self.td)["cards"][0]["id"][2:], "--note", "v1.4"))
+        self.assertIn("DONE", self.cli("plan", "done", card, "--note", "v1.4"))
         self.assertIn("STARTED OR DONE:", self.cli("plan"))
+
+
+class NumberTests(Base):
+    def test_a_command_that_changes_a_card_refuses_its_number(self):
+        P.add(self.td, "First", "s")
+        second = P.add(self.td, "Second", "s")
+        for argv in (["move", "2", "--to", "1"], ["hold", "#2"], ["edit", "2", "--title", "x"], ["ask", "2", "why"],
+                     ["answer", "2", "x"], ["status", "2", "x"], ["start", "2"], ["done", "2"], ["unlink", "2"], ["drop", "2"]):
+            with self.assertRaises(SystemExit) as refused:
+                self.cli("plan", *argv)
+            self.assertIn(f"#2 is now {second['id']} (Second)", str(refused.exception), argv)
+        self.assertEqual([(c["title"], c["state"]) for c in P.load(self.td)["cards"]], [("First", "planned"), ("Second", "planned")])
+        self.assertEqual([e["what"] for e in P.load(self.td)["log"]], ["added at #1", "added at #2"])
+        self.assertIn(second["id"], self.cli("plan", "show", "#2"))
+
+    def test_a_wrong_link_is_undone_without_touching_the_job(self):
+        P.add(self.td, "First", "s")
+        wrong = P.add(self.td, "Second", "s")
+        P.add(self.td, "Third", "s")
+        jd = self.job("j-1", state="done", finished=time.time(), verdict="pass")
+        before = {f.name: f.read_bytes() for f in jd.iterdir()}
+        P.started(self.td, wrong["id"], "j-1", "s")
+        for action in ("drop", "done"):         # both say how to get out of a wrong link
+            with self.assertRaises(SystemExit) as refused:
+                self.cli("plan", action, wrong["id"])
+            self.assertIn(f"plan unlink {wrong['id']}", str(refused.exception))
+        out = self.cli("plan", "unlink", wrong["id"], "--why", "that job was for another card")
+        self.assertIn("waits again at #2. j-1 is untouched.", out)
+        card = P.find(P.load(self.td), wrong["id"])
+        self.assertEqual((card["state"], card.get("job"), card.get("started")), ("planned", None, None))
+        self.assertEqual({f.name: f.read_bytes() for f in jd.iterdir()}, before)
+        self.assertEqual(P.load(self.td)["log"][-1]["what"], "unlinked from j-1: that job was for another card")
+        with self.assertRaises(SystemExit):     # nothing left to unlink
+            self.cli("plan", "unlink", wrong["id"])
+        self.assertIn("DROPPED", self.cli("plan", "drop", wrong["id"]))
 
 
 class OfferTests(Base):
@@ -170,14 +206,15 @@ class CommandTests(Base):
         self.assertIn("ADDED", out)
         self.cli("plan", "add", "Hotfix", "--at", "1")
         self.assertIn("#2  ", self.cli("plan"))
-        self.assertIn("MOVED", self.cli("plan", "move", "#2", "--to", "1"))
-        self.assertIn("HELD", self.cli("plan", "hold", "2"))
-        self.cli("plan", "--by", "supervisor", "ask", "1", "Start", "this", "now?")
+        hotfix, docs = [c["id"] for c in P.waiting(P.load(self.td))]
+        self.assertIn("MOVED", self.cli("plan", "move", docs, "--to", "1"))
+        self.assertIn("HELD", self.cli("plan", "hold", hotfix))
+        self.cli("plan", "--by", "supervisor", "ask", docs, "Start", "this", "now?")
         board = io.StringIO()
         with contextlib.redirect_stdout(board):
             D.cmd_board(D.argparse.Namespace(hours=12, all=False, json=False, wide=False, owner=None))
         self.assertIn("QUESTION on #1 Write the docs from supervisor: Start this now?", board.getvalue())
-        self.assertIn("ANSWERED", self.cli("plan", "answer", "1", "yes"))
+        self.assertIn("ANSWERED", self.cli("plan", "answer", docs, "yes"))
         self.assertIn("yes", mailroom.unread(self.td)[-1]["text"])
         show = self.cli("plan", "show", "1")
         self.assertIn("| agreed on Monday", show)
@@ -193,10 +230,14 @@ class RunCardTests(Base):
         args = dict(profile="nous-deepseek-flash", prompt_file=str(self.td / "brief.md"), cwd=str(self.td), name=None,
                     mode="write", preamble=[], effort=None, add_dir=[], agy_mode=None, resume=None, after=None,
                     after_ok=False, wait=0, max_minutes=5, approved=None, max_usd=None, mcp=None,
-                    ignore_quiet=False, owner=None, card="#1")
+                    ignore_quiet=False, owner=None, card=card["id"])
         from types import SimpleNamespace
         with patch.multiple(D, spawn_runner=lambda jd, meta: None, wait_for=lambda jd, wait: None), \
                 patch.object(D.nous, "read_key", lambda cfg: "k"), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as refused:      # a number may be another card by now
+                D.cmd_run(SimpleNamespace(**dict(args, card="#1")))
+            self.assertIn(card["id"], str(refused.exception))
+            self.assertFalse((self.td / "jobs").exists())       # refused before a job is made
             D.cmd_run(SimpleNamespace(**args))
             jd = sorted((self.td / "jobs").iterdir())[-1]
             meta = json.loads((jd / "meta.json").read_text(encoding="utf-8"))
