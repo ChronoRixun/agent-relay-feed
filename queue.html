@@ -50,6 +50,11 @@ main { padding: 14px 16px 30px; }
 .chip.warn { color: var(--amber); border-color: var(--amber); }
 .chip.bad { color: var(--red); border-color: var(--red); }
 .chip.run { color: var(--blue); border-color: var(--blue); }
+.chip.sess { color: var(--violet); border-color: var(--violet); }
+.st { font-size: 12.5px; margin-top: 3px; }
+.st::before { content: "● "; color: var(--violet); }
+.ctl input { font: inherit; font-size: 12.5px; flex: 1; min-width: 120px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--ink); padding: 2px 6px; }
 .q { margin-top: 6px; background: var(--amber-bg); border: 1px solid var(--amber); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
 .q textarea { width: 100%; margin-top: 6px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--panel); color: var(--ink); padding: 4px 6px; resize: vertical; min-height: 44px; }
@@ -91,7 +96,7 @@ section.hist div { font-size: 12.5px; color: var(--muted); padding: 2px 0; }
 </main>
 <script>
 'use strict';
-let snap = null, open = new Set(), busy = false, dragId = null;
+let snap = null, open = new Set(), busy = false, dragId = null, statusEdit = null;
 const $ = id => document.getElementById(id);
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -117,14 +122,14 @@ async function act(body, errEl) {
   const d = await post(body);
   busy = false;
   if (d.error && errEl) errEl.textContent = d.error;
-  await load();
+  await load(true);
   return d;
 }
 
 function detail(c) {
   const d = el('div', 'detail');
   if (c.notes) d.append(el('div', 'notes', c.notes));
-  const rows = [['brief', c.brief], ['agent', c.agent], ['folder', c.cwd], ['needs', (c.needs || []).join(', ')],
+  const rows = [['session', c.session], ['brief', c.brief], ['agent', c.agent], ['folder', c.cwd], ['needs', (c.needs || []).join(', ')],
                 ['tells', c.owner || snap.owner], ['added by', c.added_by], ['job', c.job]];
   for (const [k, v] of rows) if (v) d.append(el('div', 'row', k + ': ' + v));
   for (const link of c.links || []) {
@@ -138,18 +143,50 @@ function detail(c) {
   return d;
 }
 
-function planned(c, i, list) {
-  const card = el('div', 'card' + (c.state === 'held' ? ' held' : ''));
-  const t = el('div', 't'); t.append(el('span', 'n', '#' + c.place), document.createTextNode(c.title));
+function head(c, card, withPlace) {
+  const t = el('div', 't');
+  if (withPlace) t.append(el('span', 'n', '#' + c.place));
+  t.append(document.createTextNode(c.title));
   t.onclick = () => { open.has(c.id) ? open.delete(c.id) : open.add(c.id); render(); };
   card.append(t);
+  if (c.status) card.append(el('div', 'st', c.status));
+}
+
+function statusAndDone(c, err) {
+  const out = [];
+  if (statusEdit === c.id) {
+    const box = el('div', 'ctl');
+    const inp = el('input'); inp.maxLength = 80; inp.value = c.status || ''; inp.placeholder = 'Where it stands, in a few words';
+    const save = el('button', '', 'Save');
+    save.onclick = () => { statusEdit = null; act({action: 'status', card: c.id, text: inp.value}, err); };
+    const cancel = el('button', '', 'Cancel');
+    cancel.onclick = () => { statusEdit = null; render(); };
+    inp.onkeydown = e => { if (e.key === 'Enter') save.onclick(); if (e.key === 'Escape') cancel.onclick(); };
+    box.append(inp, save, cancel);
+    out.push(box);
+    setTimeout(() => inp.focus(), 0);
+  }
+  const st = el('button', '', 'Status');
+  st.onclick = () => { statusEdit = c.id; render(); };
+  const done = el('button', '', 'Done');
+  done.onclick = () => {
+    if (!done.dataset.armed) { done.dataset.armed = '1'; done.textContent = 'Mark it done?'; setTimeout(() => { delete done.dataset.armed; done.textContent = 'Done'; }, 4000); return; }
+    act({action: 'done', card: c.id}, err);
+  };
+  return [out, [st, done]];
+}
+
+function planned(c, i, list) {
+  const card = el('div', 'card' + (c.state === 'held' ? ' held' : ''));
+  head(c, card, true);
   const chips = el('div', 'chips');
-  const next = list.find(x => x.state !== 'held');
-  if (next && next.id === c.id && !c.question) chips.append(chip(snap.owner + ' starts this next', 'next'));
+  const isNext = snap.next === c.id;
+  if (isNext) chips.append(chip(snap.owner + ' starts this next', 'next'));
+  if (c.session) chips.append(chip(c.session, 'sess'));
   if (c.state === 'held') chips.append(chip('held'));
   if (c.agent) chips.append(chip(c.agent));
   for (const n of c.needs || []) chips.append(chip('needs ' + n));
-  if (c.nudged && next && next.id === c.id) chips.append(chip('offered ' + ago(c.nudged), 'run'));
+  if (c.nudged && isNext) chips.append(chip('offered ' + ago(c.nudged), 'run'));
   card.append(chips);
   if (open.has(c.id)) card.append(detail(c));
   const err = el('div', 'err');
@@ -176,8 +213,9 @@ function planned(c, i, list) {
     top.onclick = () => act({action: 'move', card: c.id, to: 1}, err);
     const hold = el('button', '', c.state === 'held' ? 'Let go' : 'Hold');
     hold.onclick = () => act({action: 'hold', card: c.id, on: c.state !== 'held'}, err);
-    ctl.append(up, down, top, hold);
-    card.append(ctl);
+    const [edit, more] = statusAndDone(c, err);
+    ctl.append(up, down, top, hold, ...more);
+    card.append(...edit, ctl);
     card.draggable = true;
     card.addEventListener('dragstart', () => { dragId = c.id; card.classList.add('drag'); });
     card.addEventListener('dragend', () => { dragId = null; card.classList.remove('drag'); });
@@ -192,11 +230,13 @@ function planned(c, i, list) {
 
 function startedCard(c) {
   const card = el('div', 'card');
-  const t = el('div', 't', c.title); t.onclick = () => { open.has(c.id) ? open.delete(c.id) : open.add(c.id); render(); };
-  card.append(t);
+  head(c, card, false);
   if (c.label) card.append(el('div', 'm', c.label + ' · ' + dur(c.elapsed)));
   const chips = el('div', 'chips');
-  if (c.job_state === 'pruned') chips.append(chip('job record pruned'));
+  if (c.session) chips.append(chip(c.session, 'sess'));
+  if (c.state === 'working') chips.append(chip('working since ' + ago(c.started), 'run'));
+  else if (c.state === 'done') { chips.append(chip('done ' + ago(c.done_at), 'next')); if (c.done_note) card.append(el('div', 'm', c.done_note)); }
+  else if (c.job_state === 'pruned') chips.append(chip('job record pruned'));
   else if (c.column === 'running') chips.append(chip(c.phase ? 'stage: ' + c.phase : c.job_state, 'run'));
   else {
     if (c.job_state && c.job_state !== 'done') chips.append(chip(c.job_state, 'bad'));
@@ -206,6 +246,12 @@ function startedCard(c) {
   card.append(chips);
   if (c.column === 'look') { const a = el('a', '', 'Open it on the Review page'); a.href = '/evidence'; a.style.fontSize = '12.5px'; card.append(a); }
   if (open.has(c.id)) card.append(detail(c));
+  if (c.state === 'working' && snap.can_edit) {
+    const err = el('div', 'err'), ctl = el('div', 'ctl');
+    const [edit, more] = statusAndDone(c, err);
+    ctl.append(...more);
+    card.append(...edit, ctl, err);
+  }
   return card;
 }
 
@@ -217,7 +263,7 @@ function render() {
   for (const [name, list] of Object.entries(cols)) {
     const box = document.querySelector('#col-' + name + ' .list');
     box.replaceChildren(...list.map((c, i) => name === 'planned' ? planned(c, i, list) : startedCard(c)));
-    if (!list.length) box.append(el('div', 'empty', name === 'planned' ? 'Nothing planned. Sessions add cards with `delegate.py plan add`.' : 'None.'));
+    if (!list.length) box.append(el('div', 'empty', name === 'planned' ? 'Nothing planned. Sessions add cards with delegate.py plan add.' : 'None.'));
     $('n-' + name).textContent = list.length || '';
   }
   $('status').textContent = snap.running + ' of ' + snap.cap + ' relay slots in use' +
@@ -227,13 +273,13 @@ function render() {
   $('hist').replaceChildren(...snap.log.slice().reverse().slice(0, 20).map(e => el('div', '', ago(e.t) + ' · ' + e.by + ' · ' + (e.title || e.card) + ': ' + e.what)));
 }
 
-async function load() {
+async function load(force) {
   try {
     const r = await fetch('/api/plan', {cache: 'no-store'});
     snap = await r.json();
   } catch { $('status').textContent = 'the feed is not answering'; return; }
   const typing = document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
-  if (!typing && !dragId) render();
+  if (force || (!typing && !dragId)) render();
 }
 $('addbtn').onclick = () => { $('addform').style.display = 'block'; $('addtitle').focus(); };
 $('addcancel').onclick = () => { $('addform').style.display = 'none'; $('adderr').textContent = ''; };

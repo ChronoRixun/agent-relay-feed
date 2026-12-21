@@ -8,6 +8,10 @@ them from the feed's queue page, and a supervisor session from the command line.
 when a slot frees, the bridge tells the card's owner session (a supervisor) that the top card is next, and that
 session starts it (`run --card`) or asks the owner about it (`plan ask`). A started card follows its job.
 
+A session card (`--session <name>`) is work a session does itself rather than a relay job: it keeps its place in
+the order but is never offered; its session moves it on with `plan start` (working) and `plan done`. Any card can
+carry a one-line status ("needs the owner's go", "waiting on the build") that the owner sees without opening it.
+
 State: `plan.json` in the delegate folder, changed only under `plan.lock`; `log` keeps the last changes."""
 import contextlib
 import json
@@ -22,12 +26,13 @@ import leases
 PLAN_FILE = "plan.json"
 LOCK_FILE = "plan.lock"
 WAITING = ("planned", "held")
-STATES = WAITING + ("started", "dropped")
+STATES = WAITING + ("working", "done", "started", "dropped")
 CARD_ID = re.compile(r"c-\d{8}-\d{6}-[0-9a-f]{4}")
 NAME = re.compile(r"[\w.-]{1,64}")
 TITLE_CHARS, NOTES_CHARS, TEXT_CHARS, LINK_CHARS, MAX_LINKS, MAX_NEEDS = 120, 8000, 4000, 500, 12, 8
+STATUS_CHARS, SESSION_CHARS = 80, 60
 LOG_KEEP = 500
-EDITABLE = ("title", "brief", "agent", "cwd", "needs", "notes", "links", "owner")
+EDITABLE = ("title", "brief", "agent", "cwd", "needs", "notes", "links", "owner", "session", "status")
 
 
 def _clean(text, limit):
@@ -123,6 +128,10 @@ def _fields(card, fields):
             value = [n.strip() for part in value for n in str(part).split(",") if n.strip()]
             if len(value) > MAX_NEEDS or not all(NAME.fullmatch(n) for n in value):
                 raise ValueError("--needs takes resource names: letters, digits, '.', '_' and '-'")
+        elif key == "session":
+            value = _one_line(value, SESSION_CHARS) or None
+        elif key == "status":
+            value = _one_line(value, STATUS_CHARS) or None
         elif key == "notes":
             value = _clean(value, NOTES_CHARS)
         elif key == "links":
@@ -235,6 +244,8 @@ def drop(root, ref, by, why="", now=None):
         card = find(data, ref)
         if card.get("state") == "started":
             raise ValueError(f"{card['id']} has started as {card.get('job')}; cancel the job instead")
+        if card.get("state") in ("done", "dropped"):
+            raise ValueError(f"{card['id']} is already {card.get('state')}")
         card.update(state="dropped", updated=now, dropped_why=_one_line(why, 300) or None)
         card.pop("question", None)
         _log(data, card, by, "dropped" + (f": {_one_line(why, 160)}" if why else ""), now)
@@ -255,6 +266,50 @@ def started(root, ref, job, by, now=None):
         return dict(card)
 
 
+def set_status(root, ref, text, by, now=None):
+    """Set (or with empty text, clear) a card's one-line status."""
+    now = time.time() if now is None else now
+    text = _one_line(text, STATUS_CHARS)
+    with editing(root) as data:
+        card = find(data, ref)
+        if card.get("state") == "dropped":
+            raise ValueError(f"{card['id']} was dropped")
+        card.update(status=text or None, updated=now)
+        _log(data, card, by, f"status: {text}" if text else "status cleared", now)
+        return dict(card)
+
+
+def begin(root, ref, by, now=None):
+    """A waiting card that its session has started working on (work done by hand, not by a relay job)."""
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        card = find(data, ref)
+        if card.get("state") not in WAITING:
+            raise ValueError(f"{card['id']} has {card.get('state')}; only a waiting card starts")
+        before = place(data, card)
+        card.update(state="working", started=now, updated=now)
+        card.pop("nudged", None)
+        _log(data, card, by, f"started from #{before}" + (f" by {card['session']}" if card.get("session") else ""), now)
+        return dict(card)
+
+
+def finish(root, ref, by, note="", now=None):
+    """A waiting or working card whose work is finished: it shows under Done for a while and stays in the history.
+    A card started as a relay job follows its job instead."""
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        card = find(data, ref)
+        if card.get("state") == "started":
+            raise ValueError(f"{card['id']} runs as {card.get('job')}; it is done when its job is (mark the job reviewed)")
+        if card.get("state") in ("done", "dropped"):
+            raise ValueError(f"{card['id']} is already {card.get('state')}")
+        card.update(state="done", done_at=now, updated=now, done_note=_one_line(note, 300) or None)
+        card.pop("question", None)
+        card.pop("nudged", None)
+        _log(data, card, by, "done" + (f": {_one_line(note, 160)}" if note else ""), now)
+        return dict(card)
+
+
 def check_startable(root, ref):
     """The card `run --card` would start; ValueError if it cannot."""
     card = find(load(root), ref)
@@ -264,11 +319,11 @@ def check_startable(root, ref):
 
 
 def next_card(data):
-    """The card to offer next: the first waiting card that is not held. If that card has an open question,
+    """The card to offer next: the first waiting card that is not held or a session's own. If it has an open question,
     nothing is offered: the order is the owner's, and the card waits for their answer."""
     for card in waiting(data):
-        if card.get("state") == "held":
-            continue
+        if card.get("state") == "held" or card.get("session"):
+            continue        # a session card is its session's own work: never offered as a relay job
         return None if card.get("question") else card
     return None
 

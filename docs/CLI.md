@@ -267,20 +267,28 @@ shared resources it needs, notes on what was planned, designed or discussed, and
 | Command | What it does |
 |---|---|
 | `plan` (or `plan list [--json]`) | The waiting cards in order, then the last started ones |
-| `plan add "<title>" [--brief F] [--agent A] [--cwd D] [--needs build,game] [--notes T \| --notes-file F] [--link L]... [--owner NAME] [--at N]` | Add a card at the end, or at place N |
+| `plan add "<title>" [--brief F] [--agent A] [--cwd D] [--needs build,game] [--notes T \| --notes-file F] [--link L]... [--owner NAME] [--session S] [--status T] [--at N]` | Add a card at the end, or at place N |
 | `plan edit <card> [same fields] [--title T]` | Change a card |
 | `plan show <card>` | One card with its notes, question and history |
 | `plan move <card> --to N` | Move a waiting card |
 | `plan hold <card> [--undo]` | Keep it from starting; it keeps its place |
 | `plan ask <card> "<question>"` | Ask the owner about it; the card is not offered again until they answer |
 | `plan answer <card> "<answer>"` | Answer it; the answer goes to the card's owner session as mail |
+| `plan status <card> "<a few words>"` | One line on where it stands, shown on the card; no text clears it |
+| `plan start <card>` | A session has started on its own card: it moves to *Running* |
+| `plan done <card> [--note N]` | Its work is finished: it shows under *Done* for 7 days and stays in the history |
 | `plan drop <card> [--why W]` | Take it off the plan |
 | `run <agent> ... --card <card>` | Start it: the job takes the card's title, and the card follows the job |
+
+A **session card** (`--session "<name>"`) is work a session does itself rather than a relay job, such as a feature a
+Claude Code session is building: it keeps its place in the order so everything planned is in one list, but it is never
+offered, and its session moves it on with `plan start` and `plan done`. A card started with `run --card` follows its
+job instead, and is done when the job is.
 
 A card is named by its id (`c-...`) or its place among the waiting cards (`2` or `#2`). `--by NAME` (before the
 subcommand; default `$DELEGATE_OWNER`) is who the history says made the change. Nothing starts a card but `run --card`.
 Whenever queued jobs are checked (a job ends, `wait --any`, `run`, a running feed), the bridge looks at the first card
-that is not held: if a relay slot is free, no queued job waits, no quiet window is held and the resources the card needs
+that is neither held nor a session card: if a relay slot is free, no queued job waits, no quiet window is held and the resources the card needs
 have a free slot, it sends the card's owner (`plan_owner` unless the card names one) a message with the `run` line that
 starts it, at most once every 30 minutes. A card whose question is open is not offered. `board` shows how many cards
 wait, the next one, and any open question.

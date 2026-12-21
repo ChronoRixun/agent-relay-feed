@@ -86,6 +86,45 @@ class CardTests(Base):
             P.find(P.load(self.td), "#9")
 
 
+class SessionCardTests(Base):
+    def test_session_cards_keep_their_place_but_are_never_offered(self):
+        work = P.add(self.td, "Port the module", "supervisor", session="Release 2")
+        job = P.add(self.td, "Write the docs", "supervisor", agent="gpt-luna-med")
+        data = P.load(self.td)
+        self.assertEqual(P.place(data, P.find(data, work["id"])), 1)
+        self.assertEqual(P.next_card(data)["id"], job["id"])        # the session's own card is skipped
+        self.assertEqual(D.offer_next_card()["id"], job["id"])
+        P.set_status(self.td, work["id"], "  waiting on the build\n", "supervisor")
+        self.assertEqual(P.find(P.load(self.td), work["id"])["status"], "waiting on the build")
+        P.begin(self.td, "1", "release-2")
+        card = P.find(P.load(self.td), work["id"])
+        self.assertEqual(card["state"], "working")
+        self.assertEqual(P.place(P.load(self.td), card), None)      # no longer in the order
+        with self.assertRaises(ValueError):
+            P.begin(self.td, work["id"], "x")
+        P.finish(self.td, work["id"], "release-2", "shipped in 1.4")
+        card = P.find(P.load(self.td), work["id"])
+        self.assertEqual((card["state"], card["done_note"]), ("done", "shipped in 1.4"))
+        with self.assertRaises(ValueError):
+            P.finish(self.td, work["id"], "x")
+        P.started(self.td, job["id"], "job-1", "supervisor")
+        with self.assertRaises(ValueError):                         # a job card follows its job
+            P.finish(self.td, job["id"], "x")
+        P.set_status(self.td, job["id"], "", "x")
+        self.assertIsNone(P.find(P.load(self.td), job["id"])["status"])
+
+    def test_the_commands(self):
+        self.cli("plan", "--by", "supervisor", "add", "Port the module", "--session", "Release 2", "--status", "planning")
+        out = self.cli("plan")
+        self.assertIn("session: Release 2", out)
+        self.assertIn("- planning", out)
+        self.assertIn("STATUS", self.cli("plan", "status", "1", "needs", "the", "owner's", "go"))
+        self.assertIn("WORKING", self.cli("plan", "start", "1"))
+        self.assertIn("WORKING ON (session cards):", self.cli("plan"))
+        self.assertIn("DONE", self.cli("plan", "done", "c-" + P.load(self.td)["cards"][0]["id"][2:], "--note", "v1.4"))
+        self.assertIn("STARTED OR DONE:", self.cli("plan"))
+
+
 class OfferTests(Base):
     def setUp(self):
         super().setUp()
@@ -201,12 +240,16 @@ class PageTests(Base):
             gone = P.add(self.td, "Pruned one", "s")
             P.started(self.td, gone["id"], "j-gone", "s")
             P.add(self.td, "Waiting one", "s")
+            P.begin(self.td, P.add(self.td, "Session one", "s", session="Release 2")["id"], "s")
+            P.finish(self.td, P.add(self.td, "Finished one", "s", session="Release 2")["id"], "s")
             dropped = P.add(self.td, "Dropped one", "s")
             P.drop(self.td, dropped["id"], "s")
             snap = json.loads(self.get("/api/plan"))
         cols = {c["title"]: c["column"] for c in snap["cards"]}
         self.assertEqual(cols, {"Running one": "running", "Failed one": "look", "Good one": "done",
-                                "Pruned one": "done", "Waiting one": "planned"})
+                                "Pruned one": "done", "Waiting one": "planned", "Session one": "running",
+                                "Finished one": "done"})
+        self.assertEqual(snap["next"], [c for c in snap["cards"] if c["title"] == "Waiting one"][0]["id"])
         self.assertTrue(snap["can_edit"])
         self.assertIn("Plan board", self.get("/queue"))
 
@@ -227,6 +270,11 @@ class PageTests(Base):
         code, body = self.post(pin="4821", action="add", title="From the phone", notes="idea")
         self.assertEqual(code, 200)
         self.assertEqual(P.find(P.load(self.td), body["card"])["added_by"], "owner")
+        self.assertEqual(self.post(pin="4821", action="status", card=a["id"], text="waiting on art")[1]["status"],
+                         "waiting on art")
+        self.assertEqual(self.post(pin="4821", action="done", card=a["id"])[0], 200)
+        self.assertEqual(P.find(P.load(self.td), a["id"])["state"], "done")
+        self.assertEqual(self.post(pin="4821", action="done", card=a["id"])[0], 409)
         self.assertEqual(self.post(pin="4821", action="launch", card=a["id"])[0], 404)
         with patch.dict(D.CONFIG, feed_pin=""):
             self.assertEqual(self.post(pin="4821", action="hold", card=a["id"], on=False)[0], 403)

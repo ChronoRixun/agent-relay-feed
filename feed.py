@@ -647,7 +647,8 @@ def snapshot(hours, demo=False):
 # ------------------------------------------------------------------ plan board
 
 CARD_FIELDS = ('id', 'title', 'state', 'agent', 'needs', 'notes', 'links', 'brief', 'cwd', 'owner', 'question',
-               'answer', 'job', 'added_by', 'created', 'updated', 'nudged', 'started')
+               'answer', 'job', 'added_by', 'created', 'updated', 'nudged', 'started', 'session', 'status', 'done_at',
+               'done_note')
 DONE_CARD_DAYS, DONE_CARDS = 7, 20
 
 
@@ -667,7 +668,13 @@ def plan_snapshot(demo=False):
         card = {k: c.get(k) for k in CARD_FIELDS}
         card['place'] = planboard.place(data, c)
         card['column'] = 'planned'
-        if c.get('state') == 'started':
+        if c.get('state') == 'working':
+            card['column'] = 'running'
+        elif c.get('state') == 'done':
+            card['column'] = 'done'
+            if now - (c.get('done_at') or 0) > DONE_CARD_DAYS * 86400:
+                continue
+        elif c.get('state') == 'started':
             job = str(c.get('job') or '')
             jd = D.JOBS_ROOT / job
             card['column'] = 'done'
@@ -688,12 +695,15 @@ def plan_snapshot(demo=False):
             if card['column'] == 'done' and now - (c.get('started') or 0) > DONE_CARD_DAYS * 86400:
                 continue
         cards.append(card)
-    done = sorted((c for c in cards if c['column'] == 'done'), key=lambda c: -(c.get('started') or 0))[DONE_CARDS:]
+    done = sorted((c for c in cards if c['column'] == 'done'),
+                  key=lambda c: -(c.get('done_at') or c.get('started') or 0))[DONE_CARDS:]
     cards = [c for c in cards if c not in done]
     running = sum(1 for jd in D._recent_job_dirs(60) if (D.load_json(jd / 'status.json', {}) or {}).get('state')
                   in ('running', 'starting') and D.effective_status(jd).get('state') not in D.TERMINAL)
     quiet = [q['holder'] for q in (D.quiet_rows(now) if CONFIG['resources'] else []) if q.get('granted')]
+    top = planboard.next_card(data)
     return dict(now=now, cards=cards, log=data['log'][-40:], can_edit=bool(CONFIG['feed_pin']), running=running,
+                next=top['id'] if top else None,
                 cap=CONFIG['queue_max_running'], quiet=quiet, owner=CONFIG['plan_owner'])
 
 
@@ -701,7 +711,8 @@ PAGE_BY = 'owner'       # how a change made on the page is named in the plan's h
 
 
 def plan_post(body):
-    """A change to the plan from the queue page (the PIN is already checked): move, hold, answer or add.
+    """A change to the plan from the queue page (the PIN is already checked): move, hold, answer, add, set a
+    card's status or mark it done.
     Returns (status, reply)."""
     action = str(body.get('action', ''))
     card = str(body.get('card', ''))
@@ -725,6 +736,12 @@ def plan_post(body):
                             f"Answer about plan card {done['id']} ({done['title']}): {done['answer']['text']}\n"
                             f"Your question was: {done['answer']['question']}")
             return 200, dict(ok=True, message=f'Sent to {owner}.')
+        if action == 'status':
+            changed = planboard.set_status(root, card, str(body.get('text', ''))[:planboard.STATUS_CHARS * 2], PAGE_BY)
+            return 200, dict(ok=True, status=changed.get('status'))
+        if action == 'done':
+            planboard.finish(root, card, PAGE_BY, str(body.get('text', ''))[:300])
+            return 200, dict(ok=True)
         if action == 'add':
             added = planboard.add(root, str(body.get('title', '')), PAGE_BY,
                                   notes=str(body.get('notes', ''))[:planboard.NOTES_CHARS])

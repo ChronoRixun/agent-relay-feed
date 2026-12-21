@@ -199,7 +199,7 @@ def demo_plan(now=None):
         base = dict(id=f'c-20260101-0900{i:02d}-{i:04x}', title=title, state=state, agent=None, needs=[], notes='',
                     links=[], brief=None, cwd=None, owner=None, question=None, answer=None, job=None,
                     added_by='supervisor', created=now - 86400 + i * 600, updated=now - 3600 + i * 60, nudged=None,
-                    started=None, place=place, column=column)
+                    started=None, place=place, column=column, session=None, status=None, done_at=None, done_note=None)
         base.update(extra)
         return base
 
@@ -212,7 +212,12 @@ def demo_plan(now=None):
                            by='supervisor', t=now - 300)),
         card(3, 'Rewrite the settings page', 'planned', state='held', place=3, agent='gpt-astra-high',
              notes='Waiting on the new design.'),
-        card(4, 'Tidy the release notes', 'planned', place=4),
+        card(4, 'Plan the next release', 'planned', place=4, session='planning session',
+             status="needs the owner's go"),
+        card(8, 'Migrate the settings store', 'running', state='working', session='backend session',
+             status='halfway: reads done, writes next', started=now - 5400),
+        card(9, 'Write the onboarding guide', 'done', state='done', session='docs session', started=now - 20000,
+             done_at=now - 4000, done_note='merged as the new guide'),
         card(5, 'Fix the flaky login test', 'running', state='started', job='20260101-093000-gpt-astra-med-1a2b',
              job_state='running', phase='running the test suite', label='GPT (medium)', elapsed=1260, started=now - 1260),
         card(6, 'Profile the import step', 'look', state='started', job='20260101-080000-gpt-sol-high-3c4d',
@@ -224,4 +229,5 @@ def demo_plan(now=None):
     log = [dict(t=now - 3000, card=cards[1]['id'], title=cards[1]['title'], by='owner', what='moved from #3 to #2'),
            dict(t=now - 300, card=cards[1]['id'], title=cards[1]['title'], by='supervisor',
                 what='asked: The build slot is busy for another hour. Run this first instead of #1?')]
-    return dict(now=now, cards=cards, log=log, can_edit=False, running=1, cap=3, quiet=[], owner='supervisor', demo=True)
+    return dict(now=now, cards=cards, log=log, can_edit=False, running=1, cap=3, quiet=[], owner='supervisor', demo=True,
+                next=cards[0]['id'])

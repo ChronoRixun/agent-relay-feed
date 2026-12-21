@@ -94,6 +94,10 @@ that starts it. Start it if you agree; if you do not (the order looks wrong, som
 `plan ask <id> "<why>"`: the owner sees the question on the card, and their answer comes back as mail. Reorder with
 `plan move <id> --to N` when it is yours to decide, and say why in the card's notes.
 
+Work that sessions do themselves goes on the board too, so the owner sees the whole queue: add it with
+`--session "<name>"`. Such a card is never offered; keep its `plan status` current ("needs the owner's go",
+"waiting on the build"), and move it with `plan start` and `plan done --note "<what shipped>"`.
+
 ## 7. Shared resources are leased
 
 Builds, test copies, emulators and the like are configured as `resources` ([SLOTS](SLOTS.md)). Briefs name the slots a

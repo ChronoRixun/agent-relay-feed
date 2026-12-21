@@ -551,9 +551,11 @@ def maybe_auto_prune():
 
 def _card_line(data, card):
     where = f"#{planboard.place(data, card)}" if card.get("state") in planboard.WAITING else card.get("state")
-    bits = [card.get("agent") or "", ",".join(card.get("needs") or [])]
+    bits = [f"session: {card['session']}" if card.get("session") else "", card.get("agent") or "",
+            ",".join(card.get("needs") or [])]
     extra = [b for b in bits if b]
-    flags = (" [HELD]" if card.get("state") == "held" else "") + (" [QUESTION OPEN]" if card.get("question") else "")
+    flags = (" [HELD]" if card.get("state") == "held" else "") + (" [QUESTION OPEN]" if card.get("question") else "") \
+        + (f" - {card['status']}" if card.get("status") else "")
     job = f" -> {card['job']} ({effective_status(JOBS_ROOT / card['job']).get('state', '?') if (JOBS_ROOT / card['job']).is_dir() else 'record pruned'})" \
         if card.get("job") else ""
     return f"{where:>8}  {card['id']}  {card['title']}" + (f"  ({'; '.join(extra)})" if extra else "") + flags + job
@@ -575,9 +577,14 @@ def cmd_plan(args):
                 + ("" if cards else " (add one: plan add \"<title>\" --brief <file> --agent <agent>)"))
             for card in cards:
                 out(_card_line(data, card))
-            recent = [c for c in data["cards"] if c.get("state") == "started"][-args.started:]
+            working = [c for c in data["cards"] if c.get("state") == "working"]
+            if working:
+                out("WORKING ON (session cards):")
+                for card in working:
+                    out(_card_line(data, card))
+            recent = [c for c in data["cards"] if c.get("state") in ("started", "done")][-args.started:]
             if recent and args.started:
-                out("STARTED:")
+                out("STARTED OR DONE:")
                 for card in reversed(recent):
                     out(_card_line(data, card))
             return
@@ -585,7 +592,7 @@ def cmd_plan(args):
             data = planboard.load(root)
             card = planboard.find(data, args.card)
             out(_card_line(data, card))
-            for key in ("brief", "agent", "cwd", "owner"):
+            for key in ("session", "status", "brief", "agent", "cwd", "owner", "done_note"):
                 if card.get(key):
                     out(f"  {key}: {card[key]}")
             if card.get("needs"):
@@ -608,6 +615,7 @@ def cmd_plan(args):
         fields = dict(brief=getattr(args, "brief", None), agent=getattr(args, "agent", None),
                       cwd=getattr(args, "cwd", None), owner=getattr(args, "owner", None),
                       needs=getattr(args, "needs", None), links=getattr(args, "link", None),
+                      session=getattr(args, "session", None), status=getattr(args, "status", None),
                       notes=_file_text(args.notes_file) if getattr(args, "notes_file", None) else getattr(args, "notes", None))
         if action == "add":
             if fields["agent"]:
@@ -639,6 +647,15 @@ def cmd_plan(args):
         elif action == "drop":
             card = planboard.drop(root, args.card, by, args.why or "")
             out(f"DROPPED: {card['id']}: {card['title']}")
+        elif action == "status":
+            card = planboard.set_status(root, args.card, " ".join(args.text), by)
+            out(f"STATUS: {card['id']}: {card.get('status') or '(cleared)'}")
+        elif action == "start":
+            card = planboard.begin(root, args.card, by)
+            out(f"WORKING: {card['id']}: {card['title']} (finish it with: plan done {card['id']})")
+        elif action == "done":
+            card = planboard.finish(root, args.card, by, args.note or "")
+            out(f"DONE: {card['id']}: {card['title']}")
     except ValueError as e:
         sys.exit(f"error: {e}")
 
@@ -3762,8 +3779,10 @@ def cmd_board(args):
     waiting_cards = planboard.waiting(plan)
     if waiting_cards:
         top = planboard.next_card(plan)
+        working = sum(1 for c in plan["cards"] if c.get("state") == "working")
         out(f"PLAN: {len(waiting_cards)} card{'s' if len(waiting_cards) != 1 else ''} waiting"
-            + (f"; next #{planboard.place(plan, top)} {top['title']}" if top else ""))
+            + (f", {working} being worked on by sessions" if working else "")
+            + (f"; next for a relay job #{planboard.place(plan, top)} {top['title']}" if top else ""))
         for card in waiting_cards:
             if card.get("question"):
                 out(f"  QUESTION on #{planboard.place(plan, card)} {card['title']} from {card['question']['by']}: "
@@ -4501,6 +4520,8 @@ def main():
         sp.add_argument("--notes-file", help="notes from a file, or - for stdin")
         sp.add_argument("--link", action="append", help="a design doc, discussion or other reference; repeatable")
         sp.add_argument("--owner", help="the session told when it can start (default: plan_owner)")
+        sp.add_argument("--session", help="work this session does itself, not a relay job: never offered as next up")
+        sp.add_argument("--status", help="one line on where it stands (\"needs the owner's go\", \"waiting on X\")")
     p_add = pls.add_parser("add", help="add a card at the end (or --at N)")
     p_add.add_argument("title")
     p_add.add_argument("--at", type=int, help="put it at this place (1 = next)")
@@ -4524,6 +4545,14 @@ def main():
     p_ans = pls.add_parser("answer", help="answer a card's question (the answer goes to the card's owner session)")
     p_ans.add_argument("card")
     p_ans.add_argument("text", nargs="+")
+    p_status = pls.add_parser("status", help="set a card's one-line status (no text clears it)")
+    p_status.add_argument("card")
+    p_status.add_argument("text", nargs="*")
+    p_start = pls.add_parser("start", help="a session has started working on its card (relay jobs use run --card)")
+    p_start.add_argument("card")
+    p_done = pls.add_parser("done", help="the card's work is finished: it shows under Done and stays in the history")
+    p_done.add_argument("card")
+    p_done.add_argument("--note", help="what came of it (a commit, a release, a link)")
     p_drop = pls.add_parser("drop", help="take a card off the plan")
     p_drop.add_argument("card")
     p_drop.add_argument("--why")
