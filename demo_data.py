@@ -189,3 +189,39 @@ def demo_snapshot(hours=12, now=None):
         dict(pid='4202', name='pytest', path='~/code/shop-api/.venv/bin/pytest',
              who='write-api-tests', owner_kind='agent'),
     ])
+
+
+def demo_plan(now=None):
+    """The plan board's shape (see feed.plan_snapshot) with invented cards."""
+    now = time.time() if now is None else now
+
+    def card(i, title, column, state='planned', place=None, **extra):
+        base = dict(id=f'c-20260101-0900{i:02d}-{i:04x}', title=title, state=state, agent=None, needs=[], notes='',
+                    links=[], brief=None, cwd=None, owner=None, question=None, answer=None, job=None,
+                    added_by='supervisor', created=now - 86400 + i * 600, updated=now - 3600 + i * 60, nudged=None,
+                    started=None, place=place, column=column)
+        base.update(extra)
+        return base
+
+    cards = [
+        card(1, 'Add retry to the uploader', 'planned', place=1, agent='gpt-luna-med', needs=['build'],
+             brief='briefs/uploader-retry.md', notes='Discussed on Monday: retry three times with backoff, then fail loudly.',
+             links=['docs/design/uploader.md']),
+        card(2, 'Soak test the sync service', 'planned', place=2, agent='nous-deepseek-flash', needs=['longtest'],
+             question=dict(text='The build slot is busy for another hour. Run this first instead of #1?',
+                           by='supervisor', t=now - 300)),
+        card(3, 'Rewrite the settings page', 'planned', state='held', place=3, agent='gpt-astra-high',
+             notes='Waiting on the new design.'),
+        card(4, 'Tidy the release notes', 'planned', place=4),
+        card(5, 'Fix the flaky login test', 'running', state='started', job='20260101-093000-gpt-astra-med-1a2b',
+             job_state='running', phase='running the test suite', label='GPT (medium)', elapsed=1260, started=now - 1260),
+        card(6, 'Profile the import step', 'look', state='started', job='20260101-080000-gpt-sol-high-3c4d',
+             job_state='done', verdict='partial', flags=1, label='GPT Sol (high)', elapsed=2400, started=now - 7200),
+        card(7, 'Update the API client', 'done', state='started', job='20260101-070000-gpt-luna-med-5e6f',
+             job_state='done', verdict='pass', label='GPT Luna (medium)', elapsed=540, started=now - 10800,
+             reviewed=True),
+    ]
+    log = [dict(t=now - 3000, card=cards[1]['id'], title=cards[1]['title'], by='owner', what='moved from #3 to #2'),
+           dict(t=now - 300, card=cards[1]['id'], title=cards[1]['title'], by='supervisor',
+                what='asked: The build slot is busy for another hour. Run this first instead of #1?')]
+    return dict(now=now, cards=cards, log=log, can_edit=False, running=1, cap=3, quiet=[], owner='supervisor', demo=True)

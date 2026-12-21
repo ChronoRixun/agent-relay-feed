@@ -81,6 +81,19 @@ python delegate.py run gpt-luna-high --name "Run the gates" --prompt-file gates.
 Queued jobs start on their own when what they wait for ends, and `board` lists them. Long commands go to `bg`, which
 holds its slots and reports once ([CLI](CLI.md#long-commands-bg)).
 
+Work that is planned but not ready to queue goes on the plan board, where the owner can see it and set its order:
+
+```sh
+python delegate.py plan --by supervisor add "Port the fix" --brief fix.md --agent gpt-luna-high --needs build \
+    --notes "What we agreed and why" --link docs/design.md
+```
+
+Wait with `wait --any --owner supervisor --listen`. When a relay slot and the resources the next card needs are free,
+the bridge sends the card's owner (`plan_owner`, by default `supervisor`) a message with the `run ... --card <id>` line
+that starts it. Start it if you agree; if you do not (the order looks wrong, something it needs is not ready), ask with
+`plan ask <id> "<why>"`: the owner sees the question on the card, and their answer comes back as mail. Reorder with
+`plan move <id> --to N` when it is yours to decide, and say why in the card's notes.
+
 ## 7. Shared resources are leased
 
 Builds, test copies, emulators and the like are configured as `resources` ([SLOTS](SLOTS.md)). Briefs name the slots a

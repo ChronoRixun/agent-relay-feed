@@ -1,0 +1,282 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 ChronoRixun
+"""The plan board: work that is planned but not started, in the order it should start.
+
+Each card is a piece of planned work: a title, and as much of the brief, the agent, the shared resources it
+needs, notes and links (designs, discussions) as is known. Cards wait in order; the owner can reorder or hold
+them from the feed's queue page, and a supervisor session from the command line. Nothing here starts a job:
+when a slot frees, the bridge tells the card's owner session (a supervisor) that the top card is next, and that
+session starts it (`run --card`) or asks the owner about it (`plan ask`). A started card follows its job.
+
+State: `plan.json` in the delegate folder, changed only under `plan.lock`; `log` keeps the last changes."""
+import contextlib
+import json
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+
+import leases
+
+PLAN_FILE = "plan.json"
+LOCK_FILE = "plan.lock"
+WAITING = ("planned", "held")
+STATES = WAITING + ("started", "dropped")
+CARD_ID = re.compile(r"c-\d{8}-\d{6}-[0-9a-f]{4}")
+NAME = re.compile(r"[\w.-]{1,64}")
+TITLE_CHARS, NOTES_CHARS, TEXT_CHARS, LINK_CHARS, MAX_LINKS, MAX_NEEDS = 120, 8000, 4000, 500, 12, 8
+LOG_KEEP = 500
+EDITABLE = ("title", "brief", "agent", "cwd", "needs", "notes", "links", "owner")
+
+
+def _clean(text, limit):
+    """Text from a person or another session: control characters out (newlines and tabs stay), cut to limit."""
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(text or "")).strip()
+    return text[:limit]
+
+
+def _one_line(text, limit):
+    return " ".join(_clean(text, limit * 2).split())[:limit]
+
+
+def load(root):
+    try:
+        data = json.loads((Path(root) / PLAN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    cards = [c for c in data.get("cards", []) if isinstance(c, dict) and CARD_ID.fullmatch(str(c.get("id", "")))]
+    log = [e for e in data.get("log", []) if isinstance(e, dict)]
+    return dict(cards=cards, log=log)
+
+
+def _save(root, data):
+    path = Path(root) / PLAN_FILE
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(3)}.tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    for attempt in range(20):       # a reader may hold the file open for a moment on Windows
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(0.1)
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def editing(root):
+    """The plan, to change in place; saved when the block ends without an exception."""
+    with leases.locked(root, LOCK_FILE):
+        data = load(root)
+        yield data
+        _save(root, data)
+
+
+def _log(data, card, by, what, now):
+    data["log"].append(dict(t=now, card=card["id"], title=card.get("title"), by=by, what=what))
+    del data["log"][:-LOG_KEEP]
+
+
+def waiting(data):
+    """Cards not started yet, in order (held ones keep their place)."""
+    return [c for c in data["cards"] if c.get("state") in WAITING]
+
+
+def find(data, ref):
+    """A card by its id, or by its place among the waiting cards ("2" or "#2"). ValueError if none."""
+    ref = str(ref or "").strip()
+    if re.fullmatch(r"#?\d{1,3}", ref):
+        cards = waiting(data)
+        n = int(ref.lstrip("#"))
+        if 1 <= n <= len(cards):
+            return cards[n - 1]
+        raise ValueError(f"there is no card #{n}: {len(cards)} card{'s' if len(cards) != 1 else ''} waiting")
+    for c in data["cards"]:
+        if c["id"] == ref:
+            return c
+    raise ValueError(f"no such card: {ref}")
+
+
+def place(data, card):
+    """1-based place of a waiting card, else None."""
+    cards = waiting(data)
+    return cards.index(card) + 1 if card in cards else None
+
+
+def _fields(card, fields):
+    for key, value in fields.items():
+        if value is None or key not in EDITABLE:
+            continue
+        if key == "title":
+            value = _one_line(value, TITLE_CHARS)
+            if not value:
+                raise ValueError("a card needs a title")
+        elif key in ("brief", "cwd"):
+            value = _one_line(value, LINK_CHARS) or None
+        elif key in ("agent", "owner"):
+            value = str(value).strip() or None
+            if value is not None and not NAME.fullmatch(value):
+                raise ValueError(f"--{key} takes a short name: letters, digits, '.', '_' and '-'")
+        elif key == "needs":
+            value = [n.strip() for part in value for n in str(part).split(",") if n.strip()]
+            if len(value) > MAX_NEEDS or not all(NAME.fullmatch(n) for n in value):
+                raise ValueError("--needs takes resource names: letters, digits, '.', '_' and '-'")
+        elif key == "notes":
+            value = _clean(value, NOTES_CHARS)
+        elif key == "links":
+            value = [_one_line(v, LINK_CHARS) for v in value if _one_line(v, LINK_CHARS)][:MAX_LINKS]
+        card[key] = value
+
+
+def add(root, title, by, at=None, now=None, **fields):
+    """Add a card at the end of the waiting cards, or at place `at` (1-based). Returns the card."""
+    now = time.time() if now is None else now
+    card = dict(id=f"c-{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{secrets.token_hex(2)}",
+                state="planned", created=now, updated=now, added_by=by, needs=[], links=[], notes="")
+    _fields(card, dict(fields, title=title))
+    with editing(root) as data:
+        data["cards"].append(card)
+        if at is not None:
+            _move(data, card, at)
+        _log(data, card, by, f"added at #{place(data, card)}", now)
+    return card
+
+
+def edit(root, ref, by, now=None, **fields):
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        card = find(data, ref)
+        changed = [k for k, v in fields.items() if v is not None and k in EDITABLE]
+        if not changed:
+            raise ValueError("nothing to change")
+        _fields(card, fields)
+        card["updated"] = now
+        _log(data, card, by, "changed " + ", ".join(changed), now)
+        return dict(card)
+
+
+def _move(data, card, to):
+    cards = waiting(data)
+    if card not in cards:
+        raise ValueError(f"{card['id']} has {card.get('state')}; only waiting cards move")
+    to = max(1, min(int(to), len(cards)))
+    others = [c for c in cards if c is not card]
+    others.insert(to - 1, card)
+    rest = iter(others)
+    data["cards"] = [next(rest) if c.get("state") in WAITING else c for c in data["cards"]]
+    return to
+
+
+def move(root, ref, to, by, now=None):
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        card = find(data, ref)
+        before = place(data, card)
+        after = _move(data, card, to)
+        if after != before:
+            card["updated"] = now
+            card.pop("nudged", None)
+            for c in waiting(data)[:1]:
+                c.pop("nudged", None)       # a new top card is news to its owner
+            _log(data, card, by, f"moved from #{before} to #{after}", now)
+        return dict(card), after
+
+
+def hold(root, ref, on, by, now=None):
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        card = find(data, ref)
+        if card.get("state") not in WAITING:
+            raise ValueError(f"{card['id']} has {card.get('state')}; only waiting cards are held")
+        new = "held" if on else "planned"
+        if card["state"] != new:
+            card.update(state=new, updated=now)
+            card.pop("nudged", None)
+            _log(data, card, by, "held" if on else "let go", now)
+        return dict(card)
+
+
+def ask(root, ref, text, by, now=None):
+    """A question about a card for the owner: shown on the card until answered. The card is not offered
+    to its owner session again while the question is open."""
+    now = time.time() if now is None else now
+    text = _clean(text, TEXT_CHARS)
+    if not text:
+        raise ValueError("the question is empty")
+    with editing(root) as data:
+        card = find(data, ref)
+        card.update(question=dict(text=text, by=by, t=now), updated=now)
+        card.pop("answer", None)
+        _log(data, card, by, "asked: " + _one_line(text, 160), now)
+        return dict(card)
+
+
+def answer(root, ref, text, by, now=None):
+    now = time.time() if now is None else now
+    text = _clean(text, TEXT_CHARS)
+    if not text:
+        raise ValueError("the answer is empty")
+    with editing(root) as data:
+        card = find(data, ref)
+        if not card.get("question"):
+            raise ValueError(f"{card['id']} has no open question")
+        card["answer"] = dict(text=text, by=by, t=now, question=card.pop("question")["text"])
+        card["updated"] = now
+        card.pop("nudged", None)
+        _log(data, card, by, "answered: " + _one_line(text, 160), now)
+        return dict(card)
+
+
+def drop(root, ref, by, why="", now=None):
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        card = find(data, ref)
+        if card.get("state") == "started":
+            raise ValueError(f"{card['id']} has started as {card.get('job')}; cancel the job instead")
+        card.update(state="dropped", updated=now, dropped_why=_one_line(why, 300) or None)
+        card.pop("question", None)
+        _log(data, card, by, "dropped" + (f": {_one_line(why, 160)}" if why else ""), now)
+        return dict(card)
+
+
+def started(root, ref, job, by, now=None):
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        card = find(data, ref)
+        if card.get("state") not in WAITING:
+            raise ValueError(f"{card['id']} has {card.get('state')}; only a waiting card starts")
+        before = place(data, card)
+        card.update(state="started", job=job, started=now, updated=now)
+        card.pop("question", None)
+        card.pop("nudged", None)
+        _log(data, card, by, f"started from #{before} as {job}", now)
+        return dict(card)
+
+
+def check_startable(root, ref):
+    """The card `run --card` would start; ValueError if it cannot."""
+    card = find(load(root), ref)
+    if card.get("state") not in WAITING:
+        raise ValueError(f"{card['id']} has {card.get('state')}" + (f" as {card['job']}" if card.get("job") else ""))
+    return card
+
+
+def next_card(data):
+    """The card to offer next: the first waiting card that is not held. If that card has an open question,
+    nothing is offered: the order is the owner's, and the card waits for their answer."""
+    for card in waiting(data):
+        if card.get("state") == "held":
+            continue
+        return None if card.get("question") else card
+    return None
+
+
+def mark_nudged(root, card_id, owner, now=None):
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        for card in data["cards"]:
+            if card["id"] == card_id:
+                card["nudged"] = now
+                _log(data, card, "bridge", f"offered to {owner}", now)

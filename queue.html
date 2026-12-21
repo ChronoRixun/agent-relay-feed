@@ -1,0 +1,250 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 ChronoRixun -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan board · Agent Relay Feed</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2330; --muted: #677085; --line: #e3e6ec; --soft: #f0f2f6;
+  --green: #1f9d55; --amber: #c27c0e; --red: #d64545; --blue: #2f6fd6; --violet: #7b4fd1;
+  --amber-bg: #fdf3e1; --shadow: 0 1px 2px rgba(20,30,50,.06), 0 4px 14px rgba(20,30,50,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1218; --panel: #171b23; --ink: #e6e9ef; --muted: #8f98aa; --line: #262c38; --soft: #1d222c;
+    --green: #3fbf7f; --amber: #e3a23b; --red: #ef6b6b; --blue: #6c9cf0; --violet: #a789ee;
+    --amber-bg: #2e2412; --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line);
+  padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+h1 { font-size: 17px; margin: 0; font-weight: 650; }
+header .status { color: var(--muted); font-size: 13px; }
+header nav { margin-left: auto; display: flex; gap: 14px; font-size: 13px; }
+a { color: var(--blue); text-decoration: none; }
+button { font: inherit; font-size: 12.5px; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+main { padding: 14px 16px 30px; }
+.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+@media (max-width: 900px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .board { grid-template-columns: minmax(0, 1fr); } }
+.col { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-height: 120px; }
+.col h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 8px; display: flex; justify-content: space-between; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px;
+  box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.card.drag { opacity: .45; }
+.card.over { border-color: var(--blue); }
+.card.held { opacity: .7; border-style: dashed; }
+.t { font-weight: 600; cursor: pointer; }
+.t .n { color: var(--muted); font-weight: 500; margin-right: 4px; }
+.m { color: var(--muted); font-size: 12.5px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.chip { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); color: var(--muted); }
+.chip.next { color: var(--green); border-color: var(--green); }
+.chip.warn { color: var(--amber); border-color: var(--amber); }
+.chip.bad { color: var(--red); border-color: var(--red); }
+.chip.run { color: var(--blue); border-color: var(--blue); }
+.q { margin-top: 6px; background: var(--amber-bg); border: 1px solid var(--amber); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+.q textarea { width: 100%; margin-top: 6px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--ink); padding: 4px 6px; resize: vertical; min-height: 44px; }
+.ctl { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+.detail { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; font-size: 12.5px; }
+.detail .notes { white-space: pre-wrap; margin: 4px 0; }
+.detail .row { color: var(--muted); }
+.err { color: var(--red); font-size: 12.5px; margin-top: 4px; }
+.empty { color: var(--muted); font-size: 12.5px; padding: 6px 2px; }
+section.hist { margin-top: 18px; }
+section.hist h2 { font-size: 14px; margin: 0 0 6px; }
+section.hist div { font-size: 12.5px; color: var(--muted); padding: 2px 0; }
+#addform { display: none; margin: 0 0 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-width: 520px; }
+#addform input, #addform textarea { width: 100%; font: inherit; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--ink); padding: 5px 7px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Plan board</h1>
+  <span class="status" id="status">connecting…</span>
+  <button id="addbtn" style="display:none">Add a card</button>
+  <nav><a href="/">Feed</a><a href="/mission">Mission control</a><a href="/orbit">Orbit</a><a href="/evidence">Review</a></nav>
+</header>
+<main>
+  <div id="addform">
+    <input id="addtitle" maxlength="120" placeholder="What should be done">
+    <textarea id="addnotes" rows="3" placeholder="Notes for whoever plans it: what was discussed, links"></textarea>
+    <div class="ctl"><button id="addsave">Add to the end</button><button id="addcancel">Cancel</button></div>
+    <div class="err" id="adderr"></div>
+  </div>
+  <div class="board">
+    <div class="col" id="col-planned"><h2><span>Up next</span><span id="n-planned"></span></h2><div class="list"></div></div>
+    <div class="col" id="col-running"><h2><span>Running</span><span id="n-running"></span></h2><div class="list"></div></div>
+    <div class="col" id="col-look"><h2><span>Needs a look</span><span id="n-look"></span></h2><div class="list"></div></div>
+    <div class="col" id="col-done"><h2><span>Done</span><span id="n-done"></span></h2><div class="list"></div></div>
+  </div>
+  <section class="hist"><h2>Recent changes</h2><div id="hist"></div></section>
+</main>
+<script>
+'use strict';
+let snap = null, open = new Set(), busy = false, dragId = null;
+const $ = id => document.getElementById(id);
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function safeSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
+function ago(t) { const s = Math.max(0, Math.round(snap.now - t)); return s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; }
+function dur(s) { s = Math.round(s || 0); return s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm'; }
+function chip(text, cls) { return el('span', 'chip' + (cls ? ' ' + cls : ''), text); }
+
+async function post(body) {
+  let pin = safeGet('feed.pin') || prompt('PIN for changing the plan from this page');
+  if (!pin) return {error: 'No PIN given.'};
+  let r, d;
+  try {
+    r = await fetch('/api/plan', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(Object.assign({pin}, body))});
+    d = await r.json();
+  } catch { return {error: 'The feed did not answer.'}; }
+  if (r.status === 401) { safeSet('feed.pin', ''); return {error: d.error || 'Wrong PIN.'}; }
+  if (r.ok) safeSet('feed.pin', pin);
+  return r.ok ? d : {error: d.error || 'That did not work.'};
+}
+async function act(body, errEl) {
+  busy = true;
+  const d = await post(body);
+  busy = false;
+  if (d.error && errEl) errEl.textContent = d.error;
+  await load();
+  return d;
+}
+
+function detail(c) {
+  const d = el('div', 'detail');
+  if (c.notes) d.append(el('div', 'notes', c.notes));
+  const rows = [['brief', c.brief], ['agent', c.agent], ['folder', c.cwd], ['needs', (c.needs || []).join(', ')],
+                ['tells', c.owner || snap.owner], ['added by', c.added_by], ['job', c.job]];
+  for (const [k, v] of rows) if (v) d.append(el('div', 'row', k + ': ' + v));
+  for (const link of c.links || []) {
+    const row = el('div', 'row', 'link: ');
+    if (/^https?:\/\//i.test(link)) { const a = el('a', '', link); a.href = link; a.target = '_blank'; a.rel = 'noopener noreferrer'; row.append(a); }
+    else row.append(document.createTextNode(link));
+    d.append(row);
+  }
+  if (c.answer) d.append(el('div', 'row', 'answered by ' + c.answer.by + ': ' + c.answer.text));
+  for (const e of snap.log.filter(e => e.card === c.id).slice(-8)) d.append(el('div', 'row', ago(e.t) + ' · ' + e.by + ' ' + e.what));
+  return d;
+}
+
+function planned(c, i, list) {
+  const card = el('div', 'card' + (c.state === 'held' ? ' held' : ''));
+  const t = el('div', 't'); t.append(el('span', 'n', '#' + c.place), document.createTextNode(c.title));
+  t.onclick = () => { open.has(c.id) ? open.delete(c.id) : open.add(c.id); render(); };
+  card.append(t);
+  const chips = el('div', 'chips');
+  const next = list.find(x => x.state !== 'held');
+  if (next && next.id === c.id && !c.question) chips.append(chip(snap.owner + ' starts this next', 'next'));
+  if (c.state === 'held') chips.append(chip('held'));
+  if (c.agent) chips.append(chip(c.agent));
+  for (const n of c.needs || []) chips.append(chip('needs ' + n));
+  if (c.nudged && next && next.id === c.id) chips.append(chip('offered ' + ago(c.nudged), 'run'));
+  card.append(chips);
+  if (open.has(c.id)) card.append(detail(c));
+  const err = el('div', 'err');
+  if (c.question) {
+    const q = el('div', 'q');
+    q.append(el('div', '', c.question.by + ' asks: ' + c.question.text));
+    if (snap.can_edit) {
+      const ta = el('textarea'); ta.placeholder = 'Your answer goes to ' + (c.owner || snap.owner);
+      const b = el('button', '', 'Send answer');
+      b.onclick = () => { if (!ta.value.trim()) { err.textContent = 'Write an answer first.'; return; } act({action: 'answer', card: c.id, text: ta.value}, err); };
+      ta.oninput = () => { err.textContent = ''; };
+      q.append(ta, el('div', 'ctl'));
+      q.lastChild.append(b);
+    }
+    card.append(q);
+  }
+  if (snap.can_edit) {
+    const ctl = el('div', 'ctl');
+    const up = el('button', '', '↑'); up.title = 'Move up'; up.disabled = i === 0;
+    up.onclick = () => act({action: 'move', card: c.id, to: c.place - 1}, err);
+    const down = el('button', '', '↓'); down.title = 'Move down'; down.disabled = i === list.length - 1;
+    down.onclick = () => act({action: 'move', card: c.id, to: c.place + 1}, err);
+    const top = el('button', '', 'Make next'); top.disabled = i === 0;
+    top.onclick = () => act({action: 'move', card: c.id, to: 1}, err);
+    const hold = el('button', '', c.state === 'held' ? 'Let go' : 'Hold');
+    hold.onclick = () => act({action: 'hold', card: c.id, on: c.state !== 'held'}, err);
+    ctl.append(up, down, top, hold);
+    card.append(ctl);
+    card.draggable = true;
+    card.addEventListener('dragstart', () => { dragId = c.id; card.classList.add('drag'); });
+    card.addEventListener('dragend', () => { dragId = null; card.classList.remove('drag'); });
+    card.addEventListener('dragover', e => { if (dragId && dragId !== c.id) { e.preventDefault(); card.classList.add('over'); } });
+    card.addEventListener('dragleave', () => card.classList.remove('over'));
+    card.addEventListener('drop', e => { e.preventDefault(); card.classList.remove('over'); const id = dragId; dragId = null;
+      if (id && id !== c.id) act({action: 'move', card: id, to: c.place}, err); });
+  }
+  card.append(err);
+  return card;
+}
+
+function startedCard(c) {
+  const card = el('div', 'card');
+  const t = el('div', 't', c.title); t.onclick = () => { open.has(c.id) ? open.delete(c.id) : open.add(c.id); render(); };
+  card.append(t);
+  if (c.label) card.append(el('div', 'm', c.label + ' · ' + dur(c.elapsed)));
+  const chips = el('div', 'chips');
+  if (c.job_state === 'pruned') chips.append(chip('job record pruned'));
+  else if (c.column === 'running') chips.append(chip(c.phase ? 'stage: ' + c.phase : c.job_state, 'run'));
+  else {
+    if (c.job_state && c.job_state !== 'done') chips.append(chip(c.job_state, 'bad'));
+    if (c.verdict) chips.append(chip(c.verdict, c.verdict === 'pass' ? 'next' : 'warn'));
+    if (c.flags) chips.append(chip(c.flags + ' claim' + (c.flags > 1 ? 's' : '') + ' did not check out', 'warn'));
+  }
+  card.append(chips);
+  if (c.column === 'look') { const a = el('a', '', 'Open it on the Review page'); a.href = '/evidence'; a.style.fontSize = '12.5px'; card.append(a); }
+  if (open.has(c.id)) card.append(detail(c));
+  return card;
+}
+
+function render() {
+  if (!snap) return;
+  const cols = {planned: [], running: [], look: [], done: []};
+  for (const c of snap.cards) (cols[c.column] || cols.done).push(c);
+  cols.planned.sort((a, b) => a.place - b.place);
+  for (const [name, list] of Object.entries(cols)) {
+    const box = document.querySelector('#col-' + name + ' .list');
+    box.replaceChildren(...list.map((c, i) => name === 'planned' ? planned(c, i, list) : startedCard(c)));
+    if (!list.length) box.append(el('div', 'empty', name === 'planned' ? 'Nothing planned. Sessions add cards with `delegate.py plan add`.' : 'None.'));
+    $('n-' + name).textContent = list.length || '';
+  }
+  $('status').textContent = snap.running + ' of ' + snap.cap + ' relay slots in use' +
+    (snap.quiet.length ? ' · quiet window held by ' + snap.quiet.join(', ') : '') +
+    (snap.can_edit ? '' : snap.demo ? ' · invented demo cards' : ' · read-only (set feed_pin to change the plan here)');
+  $('addbtn').style.display = snap.can_edit ? '' : 'none';
+  $('hist').replaceChildren(...snap.log.slice().reverse().slice(0, 20).map(e => el('div', '', ago(e.t) + ' · ' + e.by + ' · ' + (e.title || e.card) + ': ' + e.what)));
+}
+
+async function load() {
+  try {
+    const r = await fetch('/api/plan', {cache: 'no-store'});
+    snap = await r.json();
+  } catch { $('status').textContent = 'the feed is not answering'; return; }
+  const typing = document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
+  if (!typing && !dragId) render();
+}
+$('addbtn').onclick = () => { $('addform').style.display = 'block'; $('addtitle').focus(); };
+$('addcancel').onclick = () => { $('addform').style.display = 'none'; $('adderr').textContent = ''; };
+$('addtitle').oninput = () => { $('adderr').textContent = ''; };
+$('addsave').onclick = async () => {
+  if (!$('addtitle').value.trim()) { $('adderr').textContent = 'Give the card a title first.'; return; }
+  const d = await act({action: 'add', title: $('addtitle').value, notes: $('addnotes').value}, $('adderr'));
+  if (!d.error) { $('addtitle').value = ''; $('addnotes').value = ''; $('addform').style.display = 'none'; }
+};
+load();
+setInterval(() => { if (!busy) load(); }, 5000);
+</script>
+</body>
+</html>

@@ -29,6 +29,7 @@ from pathlib import Path
 
 import claude_agents as CA
 import codex_agents as CX
+import planboard
 import delegate as D
 import results as R
 from delegate_config import CONFIG, ignored_activity_path, normalize_path, repetition
@@ -38,6 +39,7 @@ PAGE = HERE / 'feed.html'
 MISSION_PAGE = HERE / 'mission.html'
 EVIDENCE_PAGE = HERE / 'evidence.html'
 ORBIT_PAGE = HERE / 'orbit.html'
+QUEUE_PAGE = HERE / 'queue.html'
 STALL_S = CONFIG["stall_seconds"]
 LOOP_N = CONFIG["loop_count"]
 
@@ -642,6 +644,96 @@ def snapshot(hours, demo=False):
                 process_panel=bool(CONFIG['watched_processes']), checkpoint_minutes=CONFIG['checkpoint_minutes'])
 
 
+# ------------------------------------------------------------------ plan board
+
+CARD_FIELDS = ('id', 'title', 'state', 'agent', 'needs', 'notes', 'links', 'brief', 'cwd', 'owner', 'question',
+               'answer', 'job', 'added_by', 'created', 'updated', 'nudged', 'started')
+DONE_CARD_DAYS, DONE_CARDS = 7, 20
+
+
+def plan_snapshot(demo=False):
+    """The plan board for the queue page: waiting cards in order, and started cards in the column their job is in
+    (running, needs a look, done). Nothing here starts or changes anything."""
+    if demo:        # invented cards; nothing is read from this machine
+        from demo_data import demo_plan
+        return demo_plan()
+    now = time.time()
+    data = planboard.load(D.DELEGATE_ROOT)
+    reviewed = D.load_reviewed()
+    cards = []
+    for c in data['cards']:
+        if c.get('state') == 'dropped':
+            continue
+        card = {k: c.get(k) for k in CARD_FIELDS}
+        card['place'] = planboard.place(data, c)
+        card['column'] = 'planned'
+        if c.get('state') == 'started':
+            job = str(c.get('job') or '')
+            jd = D.JOBS_ROOT / job
+            card['column'] = 'done'
+            if re.fullmatch(r'[\w.-]+', job) and jd.is_dir():
+                meta = D.load_json(jd / 'meta.json', {}) or {}
+                st = D.effective_status(jd) or {}
+                state = st.get('state', '?')
+                card.update(job_state=state, verdict=st.get('verdict'), flags=st.get('flags') or 0,
+                            phase=D.phase_info(jd).get('phase'), label=effective_label(meta, meta.get('profile', '?')),
+                            elapsed=(st.get('finished') or now) - (st.get('started') or c.get('started') or now),
+                            reviewed=job in reviewed)
+                if state not in D.TERMINAL:
+                    card['column'] = 'running'
+                elif job not in reviewed and D.needs_look(state, st.get('verdict'), st.get('flags') or 0):
+                    card['column'] = 'look'
+            else:
+                card['job_state'] = 'pruned'
+            if card['column'] == 'done' and now - (c.get('started') or 0) > DONE_CARD_DAYS * 86400:
+                continue
+        cards.append(card)
+    done = sorted((c for c in cards if c['column'] == 'done'), key=lambda c: -(c.get('started') or 0))[DONE_CARDS:]
+    cards = [c for c in cards if c not in done]
+    running = sum(1 for jd in D._recent_job_dirs(60) if (D.load_json(jd / 'status.json', {}) or {}).get('state')
+                  in ('running', 'starting') and D.effective_status(jd).get('state') not in D.TERMINAL)
+    quiet = [q['holder'] for q in (D.quiet_rows(now) if CONFIG['resources'] else []) if q.get('granted')]
+    return dict(now=now, cards=cards, log=data['log'][-40:], can_edit=bool(CONFIG['feed_pin']), running=running,
+                cap=CONFIG['queue_max_running'], quiet=quiet, owner=CONFIG['plan_owner'])
+
+
+PAGE_BY = 'owner'       # how a change made on the page is named in the plan's history and in messages
+
+
+def plan_post(body):
+    """A change to the plan from the queue page (the PIN is already checked): move, hold, answer or add.
+    Returns (status, reply)."""
+    action = str(body.get('action', ''))
+    card = str(body.get('card', ''))
+    root = D.DELEGATE_ROOT
+    if action != 'add' and not planboard.CARD_ID.fullmatch(card):
+        return 404, dict(error='No such card.')
+    try:
+        if action == 'move':
+            to = body.get('to')
+            if type(to) is not int:
+                return 400, dict(error='Bad request.')
+            moved, place = planboard.move(root, card, to, PAGE_BY)
+            return 200, dict(ok=True, place=place)
+        if action == 'hold':
+            held = planboard.hold(root, card, bool(body.get('on')), PAGE_BY)
+            return 200, dict(ok=True, state=held['state'])
+        if action == 'answer':
+            done = planboard.answer(root, card, str(body.get('text', ''))[:planboard.TEXT_CHARS], PAGE_BY)
+            owner = done.get('owner') or CONFIG['plan_owner']
+            D.mailroom.send(root, owner, PAGE_BY,
+                            f"Answer about plan card {done['id']} ({done['title']}): {done['answer']['text']}\n"
+                            f"Your question was: {done['answer']['question']}")
+            return 200, dict(ok=True, message=f'Sent to {owner}.')
+        if action == 'add':
+            added = planboard.add(root, str(body.get('title', '')), PAGE_BY,
+                                  notes=str(body.get('notes', ''))[:planboard.NOTES_CHARS])
+            return 200, dict(ok=True, card=added['id'])
+    except ValueError as e:
+        return 409, dict(error=str(e))
+    return 404, dict(error='Unknown action.')
+
+
 # ------------------------------------------------------------------ evidence gallery
 
 IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
@@ -831,6 +923,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, MISSION_PAGE.read_text(encoding='utf-8'), 'text/html; charset=utf-8')
         elif self.path.split('?')[0] in ('/orbit', '/orbit.html'):
             self._send(200, ORBIT_PAGE.read_text(encoding='utf-8'), 'text/html; charset=utf-8')
+        elif self.path.split('?')[0] in ('/queue', '/queue.html'):
+            self._send(200, QUEUE_PAGE.read_text(encoding='utf-8'), 'text/html; charset=utf-8')
+        elif self.path.split('?')[0] == '/api/plan':
+            self._send(200, json.dumps(plan_snapshot(demo=getattr(self, 'demo', False))), 'application/json')
         elif self.path.split('?')[0] in ('/evidence', '/evidence.html'):
             self._send(200, EVIDENCE_PAGE.read_text(encoding='utf-8'), 'text/html; charset=utf-8')
         elif self.path.split('?')[0] == '/api/evidence':
@@ -849,9 +945,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, 'not found', 'text/plain')
 
     def do_POST(self):
-        """Answer a worker's question, send it a message, or mark a finished job as reviewed. Needs the PIN."""
+        """Answer a worker's question, send it a message, mark a finished job as reviewed, or change the plan
+        board (move, hold, answer or add a card). Needs the PIN."""
         path = self.path.split('?')[0]
-        if path not in ('/api/answer', '/api/tell', '/api/review'):
+        if path not in ('/api/answer', '/api/tell', '/api/review', '/api/plan'):
             return self._send(404, 'not found', 'text/plain')
 
         def reply(code, **body):
@@ -880,6 +977,9 @@ class Handler(BaseHTTPRequestHandler):
             _pin_failures[who] = (0, now + 300) if wrong >= 5 else (wrong, 0)
             return reply(401, error='Wrong PIN.')
         _pin_failures.pop(who, None)
+        if path == '/api/plan':
+            code, answer = plan_post(body)
+            return reply(code, **answer)
         job, text = str(body.get('job', '')), str(body.get('text', ''))[:4000]
         if path == '/api/review':
             if not re.fullmatch(r'[\w.-]+', job) or not ((D.JOBS_ROOT / job).is_dir() or job.startswith(('agent-', 'codex-'))):

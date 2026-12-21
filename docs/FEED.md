@@ -112,6 +112,16 @@ is for that. Files are served only if a job's result block names them; like the 
 so anyone who can reach the feed can see them. A Claude Code subagent is listed too if its final message ends with a
 result block (`python delegate.py result-format` prints the format to put in its brief).
 
+## Plan board
+
+`/queue` shows the plan board ([CLI](CLI.md#the-plan-board-plan)): planned work in the order it should start, then
+the cards that started, in the column their job is in (*Running*, *Needs a look* until it is reviewed, *Done*). Click a
+card for its notes, brief, links and history; the next card is marked with the session that will be told to start it,
+and a question that session asked about a card shows on it in yellow. With `feed_pin` set you can drag cards into
+order (or use the arrows and **Make next**), **Hold** one back, answer a card's question (the answer goes to that
+session's mail) and add a card with a title and notes. The page starts nothing: the owner session does that with
+`run --card`. *Recent changes* lists who moved, held, asked and started what.
+
 ## Demo data
 
 `python feed.py --demo` (optionally `--port N`) previews invented jobs, stages, a question, slots and processes
@@ -124,8 +134,8 @@ screenshots on this page show invented demo jobs.
 
 Set `feed_pin` (four characters or more) and the feed, mission-control and Orbit pages gain an answer box on every
 waiting question and a message box on every running relay job. The page asks for the PIN once and remembers it in that
-browser. The PIN allows exactly three things: `answer`, `tell` and the review page's reviewed mark. It cannot start,
-cancel or change jobs. Five wrong PINs from one address lock that address out for five minutes. Without `feed_pin` the
+browser. The PIN allows `answer`, `tell`, the review page's reviewed mark and, on the plan board, moving, holding,
+answering and adding cards. It cannot start, cancel or change jobs. Five wrong PINs from one address lock that address out for five minutes. Without `feed_pin` the
 feed stays read-only. The feed speaks plain HTTP, so anyone who can watch your network traffic can read the PIN: use it
 on a network you trust, and do not reuse a password.
 

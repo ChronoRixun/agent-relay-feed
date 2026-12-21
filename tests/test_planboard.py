@@ -1,0 +1,244 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 ChronoRixun
+"""The plan board: cards, their order, the offer to the owner session, the queue page's data and changes."""
+import contextlib
+import io
+import json
+import sys
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+import delegate as D
+import feed as F
+import mailroom
+import planboard as P
+from tests.helpers import temporary_directory
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._td = temporary_directory()
+        self.td = Path(self._td.__enter__())
+        self.addCleanup(self._td.__exit__, None, None, None)
+        for p in (patch.multiple(D, DELEGATE_ROOT=self.td, JOBS_ROOT=self.td / "jobs", AGENTS_ROOT=self.td / "agents"),
+                  patch.dict(D.CONFIG, resources={}, queue_max_running=3, plan_owner="supervisor", feed_pin="4821"),
+                  patch.dict(F._pin_failures, clear=True)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def job(self, name, state="running", **st):
+        jd = self.td / "jobs" / name
+        jd.mkdir(parents=True)
+        (jd / "meta.json").write_text(json.dumps(dict(job_id=name, profile="gpt-luna-med", created=time.time())), encoding="utf-8")
+        (jd / "status.json").write_text(json.dumps(dict(state=state, started=time.time() - 60, **st)), encoding="utf-8")
+        return jd
+
+    def cli(self, *argv):
+        buf = io.StringIO()
+        with patch.object(sys, "argv", ["delegate.py", *argv]), contextlib.redirect_stdout(buf):
+            D.main()
+        return buf.getvalue()
+
+
+class CardTests(Base):
+    def test_order_hold_question_and_start(self):
+        a = P.add(self.td, "First", "supervisor")
+        b = P.add(self.td, "Second", "supervisor", agent="gpt-luna-med", needs=["build, game"])
+        c = P.add(self.td, "Urgent", "owner", at=1)
+        data = P.load(self.td)
+        self.assertEqual([x["title"] for x in P.waiting(data)], ["Urgent", "First", "Second"])
+        self.assertEqual(P.find(data, "#3")["needs"], ["build", "game"])
+        P.move(self.td, b["id"], 1, "owner")
+        self.assertEqual([x["title"] for x in P.waiting(P.load(self.td))], ["Second", "Urgent", "First"])
+        P.hold(self.td, "1", True, "owner")
+        self.assertEqual(P.next_card(P.load(self.td))["title"], "Urgent")      # a held card is skipped
+        P.ask(self.td, c["id"], "Is the build slot needed?", "supervisor")
+        self.assertIsNone(P.next_card(P.load(self.td)))                         # the next card waits for its answer
+        done = P.answer(self.td, c["id"], "No, go ahead", "owner")
+        self.assertEqual(done["answer"]["question"], "Is the build slot needed?")
+        self.assertEqual(P.next_card(P.load(self.td))["id"], c["id"])
+        P.started(self.td, c["id"], "job-1", "supervisor")
+        with self.assertRaises(ValueError):
+            P.check_startable(self.td, c["id"])
+        with self.assertRaises(ValueError):
+            P.move(self.td, c["id"], 1, "owner")
+        P.drop(self.td, a["id"], "owner", "not needed")
+        data = P.load(self.td)
+        self.assertEqual([x["title"] for x in P.waiting(data)], ["Second"])
+        whats = [e["what"] for e in data["log"]]
+        self.assertIn("moved from #3 to #1", whats)
+        self.assertIn("dropped: not needed", whats)
+
+    def test_text_is_cleaned_and_checked(self):
+        card = P.add(self.td, "  A\x07 title\n", "x", notes="line 1\nline 2\x00")
+        self.assertEqual(card["title"], "A title")
+        self.assertEqual(card["notes"], "line 1\nline 2")
+        for bad in (dict(title=""), dict(title="t", agent="no spaces"), dict(title="t", needs=["a b"])):
+            with self.assertRaises(ValueError):
+                P.add(self.td, by="x", **bad)
+        with self.assertRaises(ValueError):
+            P.find(P.load(self.td), "#9")
+
+
+class OfferTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.card = P.add(self.td, "Port the fix", "supervisor", agent="gpt-luna-med", brief="briefs/fix.md", needs=["build"])
+
+    def offer(self):
+        return D.offer_next_card()
+
+    def test_offered_once_to_the_owner_with_the_command_to_start_it(self):
+        self.assertEqual(self.offer()["id"], self.card["id"])
+        mail = mailroom.unread(self.td)
+        self.assertEqual([(m["to"], m["from"]) for m in mail], [("supervisor", "planboard")])
+        self.assertIn(f'--prompt-file "briefs/fix.md" --card {self.card["id"]}', mail[0]["text"])
+        self.assertIn("plan ask", mail[0]["text"])
+        self.assertIsNone(self.offer())                         # not again for a while
+        with patch.object(time, "time", lambda: P.load(self.td)["cards"][0]["nudged"] + D.PLAN_OFFER_REPEAT_S + 1):
+            self.assertIsNotNone(self.offer())
+
+    def test_not_offered_while_something_else_has_the_way(self):
+        with patch.dict(D.CONFIG, queue_max_running=1):
+            self.job("j-run")
+            with patch.object(D, "runner_alive", lambda st: True):
+                self.assertIsNone(self.offer())                 # every relay slot taken
+        self.job("j-q", state="queued")
+        self.assertIsNone(self.offer())                         # a bridge-queued job goes first
+        (self.td / "jobs" / "j-q" / "status.json").write_text(json.dumps(dict(state="done")), encoding="utf-8")
+        with patch.object(D, "quiet_rows", lambda now=None: [dict(granted=True, holder="t")]):
+            self.assertIsNone(self.offer())
+        with patch.dict(D.CONFIG, resources={"build": {"slots": 1}}), \
+                patch.object(D.leases, "snapshot", lambda *a, **k: [dict(name="build", slots=1, held=[dict(slot=0)])]):
+            self.assertIsNone(self.offer())                     # the slot it needs is taken
+        self.assertIsNotNone(self.offer())
+
+    def test_start_ready_offers_it(self):
+        D.start_ready()
+        self.assertEqual(len(mailroom.unread(self.td)), 1)
+
+
+class CommandTests(Base):
+    def test_the_plan_commands(self):
+        out = self.cli("plan", "--by", "supervisor", "add", "Write the docs", "--agent", "gpt-luna-med", "--needs", "build",
+                       "--link", "docs/design.md", "--notes", "agreed on Monday")
+        self.assertIn("ADDED", out)
+        self.cli("plan", "add", "Hotfix", "--at", "1")
+        self.assertIn("#2  ", self.cli("plan"))
+        self.assertIn("MOVED", self.cli("plan", "move", "#2", "--to", "1"))
+        self.assertIn("HELD", self.cli("plan", "hold", "2"))
+        self.cli("plan", "--by", "supervisor", "ask", "1", "Start", "this", "now?")
+        board = io.StringIO()
+        with contextlib.redirect_stdout(board):
+            D.cmd_board(D.argparse.Namespace(hours=12, all=False, json=False, wide=False, owner=None))
+        self.assertIn("QUESTION on #1 Write the docs from supervisor: Start this now?", board.getvalue())
+        self.assertIn("ANSWERED", self.cli("plan", "answer", "1", "yes"))
+        self.assertIn("yes", mailroom.unread(self.td)[-1]["text"])
+        show = self.cli("plan", "show", "1")
+        self.assertIn("| agreed on Monday", show)
+        self.assertIn("link: docs/design.md", show)
+        with self.assertRaises(SystemExit):
+            self.cli("plan", "add", "x", "--agent", "no-such-agent")
+
+
+class RunCardTests(Base):
+    def test_run_card_starts_the_card_and_names_the_job(self):
+        card = P.add(self.td, "Write the docs", "supervisor")
+        (self.td / "brief.md").write_text("Do it.", encoding="utf-8")
+        args = dict(profile="nous-deepseek-flash", prompt_file=str(self.td / "brief.md"), cwd=str(self.td), name=None,
+                    mode="write", preamble=[], effort=None, add_dir=[], agy_mode=None, resume=None, after=None,
+                    after_ok=False, wait=0, max_minutes=5, approved=None, max_usd=None, mcp=None,
+                    ignore_quiet=False, owner=None, card="#1")
+        from types import SimpleNamespace
+        with patch.multiple(D, spawn_runner=lambda jd, meta: None, wait_for=lambda jd, wait: None), \
+                patch.object(D.nous, "read_key", lambda cfg: "k"), contextlib.redirect_stdout(io.StringIO()):
+            D.cmd_run(SimpleNamespace(**args))
+            jd = sorted((self.td / "jobs").iterdir())[-1]
+            meta = json.loads((jd / "meta.json").read_text(encoding="utf-8"))
+            self.assertEqual((meta["card"], meta["name"]), (card["id"], "Write the docs"))
+            started = P.find(P.load(self.td), card["id"])
+            self.assertEqual((started["state"], started["job"]), ("started", jd.name))
+            with self.assertRaises(SystemExit):     # a card starts once
+                D.cmd_run(SimpleNamespace(**dict(args, card=card["id"])))
+
+
+class PageTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), F.Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def post(self, **body):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.server.server_port}/api/plan", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def get(self, path):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.server.server_port}{path}", timeout=10) as r:
+            return r.read().decode("utf-8")
+
+    def test_columns_follow_the_jobs(self):
+        with patch.object(D, "runner_alive", lambda st: True):
+            for title, job, state, extra in (("Running one", "j-1", "running", {}),
+                                             ("Failed one", "j-2", "failed", dict(finished=time.time())),
+                                             ("Good one", "j-3", "done", dict(finished=time.time(), verdict="pass"))):
+                card = P.add(self.td, title, "s")
+                self.job(job, state=state, **extra)
+                P.started(self.td, card["id"], job, "s")
+            gone = P.add(self.td, "Pruned one", "s")
+            P.started(self.td, gone["id"], "j-gone", "s")
+            P.add(self.td, "Waiting one", "s")
+            dropped = P.add(self.td, "Dropped one", "s")
+            P.drop(self.td, dropped["id"], "s")
+            snap = json.loads(self.get("/api/plan"))
+        cols = {c["title"]: c["column"] for c in snap["cards"]}
+        self.assertEqual(cols, {"Running one": "running", "Failed one": "look", "Good one": "done",
+                                "Pruned one": "done", "Waiting one": "planned"})
+        self.assertTrue(snap["can_edit"])
+        self.assertIn("Plan board", self.get("/queue"))
+
+    def test_changes_need_the_pin_and_a_real_card(self):
+        a = P.add(self.td, "A", "s")
+        b = P.add(self.td, "B", "s")
+        self.assertEqual(self.post(pin="0000", action="move", card=b["id"], to=1)[0], 401)
+        self.assertEqual(self.post(pin="4821", action="move", card=b["id"], to=1), (200, dict(ok=True, place=1)))
+        self.assertEqual(P.waiting(P.load(self.td))[0]["id"], b["id"])
+        self.assertEqual(P.load(self.td)["log"][-1]["by"], "owner")
+        self.assertEqual(self.post(pin="4821", action="move", card="../x", to=1)[0], 404)
+        self.assertEqual(self.post(pin="4821", action="move", card=a["id"], to="1")[0], 400)
+        self.assertEqual(self.post(pin="4821", action="hold", card=a["id"], on=True)[1]["state"], "held")
+        self.assertEqual(self.post(pin="4821", action="answer", card=a["id"], text="x")[0], 409)   # no question
+        P.ask(self.td, a["id"], "Now?", "supervisor")
+        self.assertEqual(self.post(pin="4821", action="answer", card=a["id"], text="Yes")[0], 200)
+        self.assertEqual(mailroom.unread(self.td)[-1]["to"], "supervisor")
+        code, body = self.post(pin="4821", action="add", title="From the phone", notes="idea")
+        self.assertEqual(code, 200)
+        self.assertEqual(P.find(P.load(self.td), body["card"])["added_by"], "owner")
+        self.assertEqual(self.post(pin="4821", action="launch", card=a["id"])[0], 404)
+        with patch.dict(D.CONFIG, feed_pin=""):
+            self.assertEqual(self.post(pin="4821", action="hold", card=a["id"], on=False)[0], 403)
+
+    def test_the_demo_shows_invented_cards_and_changes_nothing(self):
+        P.add(self.td, "Real card", "s")
+        with patch.object(F.Handler, "demo", True):
+            snap = json.loads(self.get("/api/plan"))
+            self.assertNotIn("Real card", [c["title"] for c in snap["cards"]])
+            self.assertEqual(self.post(pin="4821", action="add", title="x")[0], 403)
+        self.assertEqual(len(P.load(self.td)["cards"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

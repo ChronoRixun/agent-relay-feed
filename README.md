@@ -62,6 +62,8 @@ way.
   back after the last holder leaves. Agents give way when you start your own program. [SLOTS](docs/SLOTS.md)
 - **Queues, resume, long commands.** `run --after` waits for other jobs, dropped connections are resumed once, and
   `bg` runs a long command as a job of its own. [CLI](docs/CLI.md#queues-and-automatic-resume)
+- **Plan board.** Planned work with its notes and links, in the order it should start: you reorder it on the `/queue`
+  page, and the supervisor session is told when the next card can start. [CLI](docs/CLI.md#the-plan-board-plan)
 - **Live pages.** A feed, a mission-control view, the Orbit dial and a review page for evidence, readable from a phone,
   with a PIN for answering. [FEED](docs/FEED.md)
 - **Alerts and budgets.** ntfy, Discord or JSON alerts; month spend and budgets for Claude API and Nous credits.

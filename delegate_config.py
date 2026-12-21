@@ -49,6 +49,9 @@ DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 # Finished jobs older than this many days are pruned once a day (see retention.py and
                 # `delegate.py prune`); 0 = never. Notes under prune_note_dirs that name a job keep its record.
                 job_retention_days=0, prune_note_dirs=[],
+                # The session told when the plan board's next card can start (see planboard.py), unless the
+                # card names its own owner: the name it waits under with `wait --any --owner <name> --listen`.
+                plan_owner="supervisor",
                 # Queued jobs (run --after) start only while fewer than this many relay jobs run.
                 queue_max_running=3,
                 # How many times a job that died of a connection error is resumed on its own (0 = never).
@@ -106,6 +109,8 @@ def _valid(key, value):
         return isinstance(value, str) and (value == "" or len(value) >= 4)
     if key in ("queue_max_running", "auto_resume"):
         return type(value) is int and (1 <= value <= 16 if key == "queue_max_running" else 0 <= value <= 3)
+    if key == "plan_owner":
+        return isinstance(value, str) and bool(re.fullmatch(r"[\w.-]{1,64}", value))
     if key == "job_retention_days":
         return type(value) in (int, float) and math.isfinite(value) and (value == 0 or 1 <= value <= 3650)
     if key == "codex_exec_yield_ms":

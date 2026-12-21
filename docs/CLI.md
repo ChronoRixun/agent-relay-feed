@@ -258,6 +258,33 @@ your Kimi settings.
 `clean-tmp --finished` does so for every finished job. Links inside it (junctions, symbolic links) are removed without
 touching what they point to.
 
+## The plan board: `plan`
+
+Planned work, in the order it should start, that anyone can see on the feed's `/queue` page
+([FEED](FEED.md#plan-board)). Each card holds a title and whatever is known: the brief, the agent, the folder, the
+shared resources it needs, notes on what was planned, designed or discussed, and links.
+
+| Command | What it does |
+|---|---|
+| `plan` (or `plan list [--json]`) | The waiting cards in order, then the last started ones |
+| `plan add "<title>" [--brief F] [--agent A] [--cwd D] [--needs build,game] [--notes T \| --notes-file F] [--link L]... [--owner NAME] [--at N]` | Add a card at the end, or at place N |
+| `plan edit <card> [same fields] [--title T]` | Change a card |
+| `plan show <card>` | One card with its notes, question and history |
+| `plan move <card> --to N` | Move a waiting card |
+| `plan hold <card> [--undo]` | Keep it from starting; it keeps its place |
+| `plan ask <card> "<question>"` | Ask the owner about it; the card is not offered again until they answer |
+| `plan answer <card> "<answer>"` | Answer it; the answer goes to the card's owner session as mail |
+| `plan drop <card> [--why W]` | Take it off the plan |
+| `run <agent> ... --card <card>` | Start it: the job takes the card's title, and the card follows the job |
+
+A card is named by its id (`c-...`) or its place among the waiting cards (`2` or `#2`). `--by NAME` (before the
+subcommand; default `$DELEGATE_OWNER`) is who the history says made the change. Nothing starts a card but `run --card`.
+Whenever queued jobs are checked (a job ends, `wait --any`, `run`, a running feed), the bridge looks at the first card
+that is not held: if a relay slot is free, no queued job waits, no quiet window is held and the resources the card needs
+have a free slot, it sends the card's owner (`plan_owner` unless the card names one) a message with the `run` line that
+starts it, at most once every 30 minutes. A card whose question is open is not offered. `board` shows how many cards
+wait, the next one, and any open question.
+
 ## Old jobs: `prune` and `keep`
 
 Job folders pile up: a worker's temp folder alone can hold gigabytes. `python delegate.py prune --days 7` lists what

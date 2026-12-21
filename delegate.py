@@ -52,6 +52,7 @@ import xkiro
 import leases
 import mailroom
 import notify
+import planboard
 import results
 import retention
 from workerjob import WorkerJob
@@ -546,6 +547,100 @@ def maybe_auto_prune():
         spawn_detached([sys.executable, str(Path(__file__).resolve()), "prune", "--auto"], DELEGATE_ROOT)
     except OSError:
         pass
+
+
+def _card_line(data, card):
+    where = f"#{planboard.place(data, card)}" if card.get("state") in planboard.WAITING else card.get("state")
+    bits = [card.get("agent") or "", ",".join(card.get("needs") or [])]
+    extra = [b for b in bits if b]
+    flags = (" [HELD]" if card.get("state") == "held" else "") + (" [QUESTION OPEN]" if card.get("question") else "")
+    job = f" -> {card['job']} ({effective_status(JOBS_ROOT / card['job']).get('state', '?') if (JOBS_ROOT / card['job']).is_dir() else 'record pruned'})" \
+        if card.get("job") else ""
+    return f"{where:>8}  {card['id']}  {card['title']}" + (f"  ({'; '.join(extra)})" if extra else "") + flags + job
+
+
+def cmd_plan(args):
+    by = (getattr(args, "by", None) or os.environ.get("DELEGATE_OWNER") or "cli").strip()
+    if not re.fullmatch(r"[\w.-]{1,64}", by):
+        sys.exit("error: --by takes a short name: letters, digits, '.', '_' and '-'")
+    action = args.plan_cmd or "list"
+    root = DELEGATE_ROOT
+    try:
+        if action == "list":
+            data = planboard.load(root)
+            if args.json:
+                return out(json.dumps(data, indent=1))
+            cards = planboard.waiting(data)
+            out(f"PLAN: {len(cards)} card{'s' if len(cards) != 1 else ''} waiting"
+                + ("" if cards else " (add one: plan add \"<title>\" --brief <file> --agent <agent>)"))
+            for card in cards:
+                out(_card_line(data, card))
+            recent = [c for c in data["cards"] if c.get("state") == "started"][-args.started:]
+            if recent and args.started:
+                out("STARTED:")
+                for card in reversed(recent):
+                    out(_card_line(data, card))
+            return
+        if action == "show":
+            data = planboard.load(root)
+            card = planboard.find(data, args.card)
+            out(_card_line(data, card))
+            for key in ("brief", "agent", "cwd", "owner"):
+                if card.get(key):
+                    out(f"  {key}: {card[key]}")
+            if card.get("needs"):
+                out(f"  needs: {', '.join(card['needs'])}")
+            for link in card.get("links") or []:
+                out(f"  link: {link}")
+            if card.get("notes"):
+                out("  notes:")
+                for line in card["notes"].splitlines():
+                    out(f"  | {line}")
+            if card.get("question"):
+                q = card["question"]
+                out(f"  QUESTION from {q['by']}: {q['text']}")
+            if card.get("answer"):
+                a = card["answer"]
+                out(f"  ANSWER from {a['by']}: {a['text']}")
+            for e in [e for e in data["log"] if e.get("card") == card["id"]][-15:]:
+                out(f"  {time.strftime('%m-%d %H:%M', time.localtime(e['t']))} {e.get('by')}: {e.get('what')}")
+            return
+        fields = dict(brief=getattr(args, "brief", None), agent=getattr(args, "agent", None),
+                      cwd=getattr(args, "cwd", None), owner=getattr(args, "owner", None),
+                      needs=getattr(args, "needs", None), links=getattr(args, "link", None),
+                      notes=_file_text(args.notes_file) if getattr(args, "notes_file", None) else getattr(args, "notes", None))
+        if action == "add":
+            if fields["agent"]:
+                fields["agent"] = PROFILE_ALIASES.get(fields["agent"], fields["agent"])
+                if fields["agent"] not in PROFILES:
+                    sys.exit(f"error: unknown agent {fields['agent']!r}")
+            card = planboard.add(root, args.title, by, at=args.at, **fields)
+            out(f"ADDED: {card['id']} at #{planboard.place(planboard.load(root), card)}: {card['title']}")
+        elif action == "edit":
+            card = planboard.edit(root, args.card, by, title=args.title, **fields)
+            out(f"CHANGED: {card['id']}: {card['title']}")
+        elif action == "move":
+            card, to = planboard.move(root, args.card, args.to, by)
+            out(f"MOVED: {card['id']} is #{to}: {card['title']}")
+        elif action == "hold":
+            card = planboard.hold(root, args.card, not args.undo, by)
+            out(f"{'HELD' if card['state'] == 'held' else 'LET GO'}: {card['id']}: {card['title']}")
+        elif action == "ask":
+            card = planboard.ask(root, args.card, _mail_text(args), by)
+            notify.question(f"plan card {card['title']}", by, card["question"]["text"])
+            out(f"ASKED: the question shows on {card['id']} until the owner answers; it is not offered again until then.")
+        elif action == "answer":
+            card = planboard.answer(root, args.card, " ".join(args.text), by)
+            owner = card.get("owner") or CONFIG["plan_owner"]
+            mailroom.send(root, owner, by if by != "cli" else "owner",
+                          f"Answer about plan card {card['id']} ({card['title']}): {card['answer']['text']}\n"
+                          f"Your question was: {card['answer']['question']}")
+            out(f"ANSWERED: {card['id']}; {owner} has it in its mail.")
+        elif action == "drop":
+            card = planboard.drop(root, args.card, by, args.why or "")
+            out(f"DROPPED: {card['id']}: {card['title']}")
+    except ValueError as e:
+        sys.exit(f"error: {e}")
 
 
 def job_title(meta, job_id):
@@ -1843,6 +1938,14 @@ def cmd_run(args):
     prof = PROFILES.get(args.profile)
     if not prof:
         sys.exit(f"error: unknown agent {args.profile!r}; choose from {', '.join(PROFILES)}")
+    card = None
+    if getattr(args, "card", None):
+        try:
+            card = planboard.check_startable(DELEGATE_ROOT, args.card)
+        except ValueError as e:
+            sys.exit(f"error: --card: {e}")
+        if not getattr(args, "name", None):
+            args.name = card["title"][:60]
     cli_version = None
     if getattr(args, "agy_mode", None):
         if prof["backend"] != "agy":
@@ -1954,7 +2057,13 @@ def cmd_run(args):
                           extra=dict(cli_version=cli_version) if prof["backend"] == "claude-api"
                           else dict(agy_mode=args.agy_mode) if getattr(args, "agy_mode", None)
                           else dict(mcp=mcp) if mcp else None)
-    if owner or prof["backend"] == "codex":
+    if card:
+        try:
+            planboard.started(DELEGATE_ROOT, card["id"], jd.name, owner or os.environ.get("DELEGATE_OWNER") or "run")
+            meta["card"] = card["id"]
+        except (ValueError, OSError) as e:
+            out(f"NOTE: the job runs, but plan card {card['id']} could not be marked started: {e}")
+    if owner or card or prof["backend"] == "codex":
         if owner:
             meta["owner"] = owner
         if prof["backend"] == "codex":
@@ -2285,8 +2394,64 @@ def dep_failed(dep):
 
 def start_ready():
     """Start every queued job whose dependencies have ended (oldest first, while fewer than
-    queue_max_running relay jobs run). Called when a job ends, by `wait --any` and by `run`; safe to
-    call at any time from any process. Returns the ids it started."""
+    queue_max_running relay jobs run), then offer the plan board's next card to its owner session if it
+    can start. Called when a job ends, by `wait --any` and by `run`; safe to call at any time from any
+    process. Returns the ids it started."""
+    started = _start_queued()
+    try:
+        offer_next_card()
+    except (OSError, ValueError):
+        pass
+    return started
+
+
+PLAN_OFFER_REPEAT_S = 1800      # an offered card that is still next is offered again after this long
+
+
+def offer_next_card(now=None):
+    """Tell the owner session of the plan board's next card that it can start now: a relay slot is free, no
+    bridge-queued job is waiting, no quiet window is held and the shared resources it needs have a free slot.
+    Nothing is started. Returns the card offered, or None."""
+    now = time.time() if now is None else now
+    data = planboard.load(DELEGATE_ROOT)
+    card = planboard.next_card(data)
+    if card is None or now - (card.get("nudged") or 0) < PLAN_OFFER_REPEAT_S:
+        return None
+    if any(q.get("granted") for q in quiet_rows(now)):
+        return None
+    dirs = _recent_job_dirs(200)
+    states = [(load_json(jd / "status.json", {}) or {}).get("state") for jd in dirs]
+    if "queued" in states:
+        return None
+    running = sum(1 for jd, st in zip(dirs, states) if st in ("running", "starting")
+                  and effective_status(jd).get("state") not in TERMINAL)
+    if running >= CONFIG["queue_max_running"]:
+        return None
+    resources = CONFIG["resources"]
+    rows = {r["name"]: r for r in leases.snapshot(DELEGATE_ROOT, resources, job_running, now)} if resources else {}
+    busy = [n for n in card.get("needs") or [] if n in rows and len(rows[n]["held"]) >= rows[n]["slots"]]
+    if busy:
+        return None
+    owner = card.get("owner") or CONFIG["plan_owner"]
+    me = f'python "{Path(__file__).resolve().as_posix()}"'
+    run = (f'{me} run {card.get("agent") or "<agent>"} --prompt-file "{card.get("brief") or "<brief>"}"'
+           + (f' --cwd "{card["cwd"]}"' if card.get("cwd") else "") + f' --card {card["id"]}')
+    last = next((e for e in reversed(data["log"]) if str(e.get("what") or "").startswith("moved")), None)
+    order = f"Order last changed by {last['by']} at {time.strftime('%H:%M', time.localtime(last['t']))}. " if last else ""
+    text = (f"Next up on the plan board: #{planboard.place(data, card)} {card['title']} ({card['id']}). "
+            f"A relay slot is free ({running} of {CONFIG['queue_max_running']} running)"
+            + (f" and so is {', '.join(card['needs'])}" if card.get("needs") else "") + ". " + order
+            + ("" if card.get("agent") and card.get("brief") else
+               "The card has no agent or brief yet: write the brief and fill them in. ")
+            + "Start it if you agree:\n  " + run
+            + f"\nOr question it first (the owner sees it on the card):\n  {me} plan ask {card['id']} \"<why>\""
+            + f"\nDetails: {me} plan show {card['id']}")
+    mailroom.send(DELEGATE_ROOT, owner, "planboard", text, now=now)
+    planboard.mark_nudged(DELEGATE_ROOT, card["id"], owner, now)
+    return card
+
+
+def _start_queued():
     dirs = _recent_job_dirs(200)
     queued = [jd for jd in dirs if (load_json(jd / "status.json", {}) or {}).get("state") == "queued"]
     if not queued:
@@ -3341,10 +3506,12 @@ def mail_names():
 
 
 def _mail_text(args):
-    if not args.file:
-        return " ".join(args.text)
-    data = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
-    # Windows PowerShell's `>` and Out-File write UTF-16
+    return _file_text(args.file) if args.file else " ".join(args.text)
+
+
+def _file_text(path):
+    """A file's text, or stdin's for "-"; Windows PowerShell's `>` and Out-File write UTF-16."""
+    data = sys.stdin.buffer.read() if path == "-" else Path(path).read_bytes()
     return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
 
 
@@ -3591,6 +3758,16 @@ def cmd_board(args):
         out(nous_line(now))
     if xkiro_line(now):
         out(xkiro_line(now))
+    plan = planboard.load(DELEGATE_ROOT)
+    waiting_cards = planboard.waiting(plan)
+    if waiting_cards:
+        top = planboard.next_card(plan)
+        out(f"PLAN: {len(waiting_cards)} card{'s' if len(waiting_cards) != 1 else ''} waiting"
+            + (f"; next #{planboard.place(plan, top)} {top['title']}" if top else ""))
+        for card in waiting_cards:
+            if card.get("question"):
+                out(f"  QUESTION on #{planboard.place(plan, card)} {card['title']} from {card['question']['by']}: "
+                    f"{card['question']['text'][:200]} (answer: plan answer {card['id']} \"...\")")
     for m in mailroom.unread(DELEGATE_ROOT):
         if now - m["t"] < 7 * 86400:    # older ones went to a name nobody uses; `mail` still lists them
             out(f"MAIL: {m['id']} for {m['to']} from {m['from']}, unread for {fmt_secs(now - m['t'])}")
@@ -4169,6 +4346,7 @@ def main():
                    help="Codex profiles: start now even while a quiet window is held (new Codex jobs otherwise "
                         "wait for it to end)")
     r.add_argument("--resume", metavar="JOB_ID")
+    r.add_argument("--card", help="the plan board card this job starts (its id or place, #1); marks it started")
     r.add_argument("--after", action="append", metavar="JOB_ID",
                    help="queue this job until that job (or agent-<id> Claude subagent) has ended; repeatable")
     r.add_argument("--after-ok", action="store_true",
@@ -4307,6 +4485,49 @@ def main():
     ct.add_argument("job", nargs="?")
     ct.add_argument("--finished", action="store_true", help="every finished job's temp folder")
     ct.set_defaults(fn=cmd_clean_tmp)
+    pl = sub.add_parser("plan", help="the plan board: planned work in the order it should start (see `plan -h`)")
+    pl.add_argument("--by", help="who is changing it (default: $DELEGATE_OWNER, else cli)")
+    pls = pl.add_subparsers(dest="plan_cmd")
+    p_list = pls.add_parser("list", help="the waiting cards in order (the default)")
+    p_list.add_argument("--json", action="store_true")
+    p_list.add_argument("--started", type=int, default=5, help="also show this many started cards (default 5)")
+    pl.set_defaults(json=False, started=5)
+    def card_fields(sp):
+        sp.add_argument("--brief", help="the brief file this work will run from")
+        sp.add_argument("--agent", help="the agent it should run on")
+        sp.add_argument("--cwd", help="the folder it should run in")
+        sp.add_argument("--needs", action="append", help="shared resources it needs (comma-separated or repeated)")
+        sp.add_argument("--notes", help="what was planned, designed or discussed")
+        sp.add_argument("--notes-file", help="notes from a file, or - for stdin")
+        sp.add_argument("--link", action="append", help="a design doc, discussion or other reference; repeatable")
+        sp.add_argument("--owner", help="the session told when it can start (default: plan_owner)")
+    p_add = pls.add_parser("add", help="add a card at the end (or --at N)")
+    p_add.add_argument("title")
+    p_add.add_argument("--at", type=int, help="put it at this place (1 = next)")
+    card_fields(p_add)
+    p_edit = pls.add_parser("edit", help="change a card's fields")
+    p_edit.add_argument("card", help="card id, or its place (#2)")
+    p_edit.add_argument("--title")
+    card_fields(p_edit)
+    p_show = pls.add_parser("show", help="one card with its notes and history")
+    p_show.add_argument("card")
+    p_move = pls.add_parser("move", help="move a waiting card to another place")
+    p_move.add_argument("card")
+    p_move.add_argument("--to", type=int, required=True, help="its new place (1 = next)")
+    p_hold = pls.add_parser("hold", help="keep a card from starting (it keeps its place); --undo lets it go")
+    p_hold.add_argument("card")
+    p_hold.add_argument("--undo", action="store_true")
+    p_ask = pls.add_parser("ask", help="ask the owner about a card; it waits until they answer")
+    p_ask.add_argument("card")
+    p_ask.add_argument("text", nargs="*")
+    p_ask.add_argument("--file", help="the question from a file, or - for stdin")
+    p_ans = pls.add_parser("answer", help="answer a card's question (the answer goes to the card's owner session)")
+    p_ans.add_argument("card")
+    p_ans.add_argument("text", nargs="+")
+    p_drop = pls.add_parser("drop", help="take a card off the plan")
+    p_drop.add_argument("card")
+    p_drop.add_argument("--why")
+    pl.set_defaults(fn=cmd_plan)
     pr = sub.add_parser("prune", help="list (or with --delete, remove) finished jobs older than N days that nothing still needs")
     pr.add_argument("--days", type=float, help="keep finished jobs this many days (default: job_retention_days)")
     pr.add_argument("--delete", action="store_true", help="do it; without this nothing is changed")

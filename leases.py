@@ -44,10 +44,10 @@ QUIET_MAX_MINUTES = 480
 
 
 @contextlib.contextmanager
-def locked(root):
+def locked(root, name="leases.lock"):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    with (root / "leases.lock").open("a+b") as lock:
+    with (root / name).open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
             deadline = time.monotonic() + 30
@@ -58,7 +58,7 @@ def locked(root):
                     break
                 except OSError:
                     if time.monotonic() > deadline:
-                        raise OSError("lease lock timed out") from None
+                        raise OSError(f"{name} timed out") from None
                     time.sleep(.05)
             try:
                 yield
