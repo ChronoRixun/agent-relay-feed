@@ -119,6 +119,51 @@ class LeaseCommandTests(unittest.TestCase):
         self.assertIn('RELEASED: build', self.call(D.cmd_release, job='job-a', holder=None, resource='build'))
         self.assertIn('GRANTED', self.call(D.cmd_lease, job='job-b', holder=None, wait=0, resource='build'))
 
+    def command(self, *argv):
+        """(exit code, output) of `delegate.py lease ...` as a script sees it."""
+        out = io.StringIO()
+        with patch.object(D.sys, 'argv', ['delegate.py', 'lease', *argv]), contextlib.redirect_stdout(out):
+            try:
+                D.main()
+            except SystemExit as e:
+                return e.code, out.getvalue()
+        return 0, out.getvalue()
+
+    def test_the_command_succeeds_only_when_the_slot_is_granted(self):
+        code, text = self.command('--as', 'one', 'build', '--wait', '0')
+        self.assertEqual(code, 0)
+        self.assertTrue(text.startswith('GRANTED: build slot 1'), text)
+        code, text = self.command('--as', 'two', 'build', '--wait', '0')        # taken
+        self.assertEqual(code, D.LEASE_REFUSED)
+        self.assertIn('NOT YET', text)
+        for argv in (['build', '--wait', '0'], ['--job', 'no-such-job', 'build', '--wait', '0'],
+                     ['--as', 'two', 'quiet', '--wait', '0']):                  # no holder, no such job, no --max-minutes
+            code, text = self.command(*argv)
+            self.assertEqual(code, D.LEASE_REFUSED, argv)
+            self.assertTrue(text.startswith('NOT GRANTED'), text)
+        code, text = self.command('--as', 'two', 'no-such-resource', '--wait', '0')
+        self.assertEqual(code, D.LEASE_REFUSED)
+
+    def test_the_command_for_a_quiet_window(self):
+        quiet = lambda who: self.command('--as', who, 'quiet', '--max-minutes', '5', '--kinds', 'build', '--wait', '0')
+        code, text = quiet('timing')
+        self.assertEqual((code, text[:7]), (0, 'GRANTED'), text)
+        code, text = quiet('other')
+        self.assertEqual(code, D.LEASE_REFUSED)
+        self.assertIn('NOT YET', text)
+        code, text = self.command('--as', 'compiler', 'build', '--wait', '0')   # what spoiled a measurement once
+        self.assertEqual(code, D.LEASE_REFUSED)
+        self.assertIn('quiet window', text)
+
+    def test_a_worker_told_the_wait_is_too_long_is_refused_too(self):
+        make_job(self.td, 'job-a')
+        with patch.dict(D.CONFIG, lease_long_wait_minutes=20):
+            self.assertEqual(self.command('--as', 'timing', 'quiet', '--max-minutes', '90', '--kinds', 'build',
+                                          '--wait', '0')[0], 0)
+            code, text = self.command('--job', 'job-a', 'build', '--wait', '5')
+        self.assertEqual(code, D.LEASE_REFUSED)
+        self.assertIn('too long to wait', text)
+
     def test_grant_hands_over_the_value(self):
         make_job(self.td, 'job-a')
         got = self.call(D.cmd_lease, job='job-a', holder=None, wait=0, resource='test-copy')

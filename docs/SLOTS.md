@@ -52,14 +52,22 @@ A script that needs to know who holds what reads `python delegate.py slots --jso
 (`held`) and the holders waiting for it (`waiting`) apart, with times and stages, plus the quiet windows and warnings.
 Do not parse the text of `slots`, where holders and waiters share one line.
 
-From a script, `lease` waits up to `--wait` seconds and then prints `GRANTED` or `NOT YET`; it exits 0 either way, so
-check the text. To run one step after another without polling for processes:
+From a script, `lease` waits up to `--wait` seconds. It exits 0 only when it prints `GRANTED`, and 3 for every other
+answer: `NOT YET`, a wait that would be too long, or `NOT GRANTED` (a missing holder name, a bad quiet-window request).
+So `lease ... && <work>` stops without the slot. To run one step after another without polling for processes:
 
 ```sh
-until python delegate.py lease --as nightly game --wait 600 | grep -q '^GRANTED'; do :; done
+until python delegate.py lease --as nightly game --wait 600; do sleep 5; done
 ./run-the-measurement.sh
 python delegate.py release --as nightly game
 ```
+
+- `NOT GRANTED` is a mistake in the command, so asking again gets the same answer: read what it prints the first time.
+- A pipe hides the exit code: in `lease ... | tail -1 && <work>` the shell sees `tail`'s. Use `set -o pipefail`, or
+  check the text.
+- To check the text, look for a line that **starts** with `GRANTED`; `NOT GRANTED` contains the word too.
+- A caller that treats every non-zero exit as an error (`set -e`, Python's `check=True` and `check_output`) has to allow
+  3 if it means to ask again.
 
 A session that takes some but not all slots of a resource a quiet window covers is told that others can still use
 it (`NOTE: you hold 1 of 2 build slots ...`): holding one build slot does not keep builds off the machine. For a

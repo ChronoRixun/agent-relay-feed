@@ -3011,7 +3011,7 @@ def resource_rules(job):
     lines += [f"  {command} lease --job {job} <name>",
               f"  {command} release --job {job} <name>",
               "lease waits for a free slot, so give it the longest timeout your shell tool allows; if it "
-              "prints NOT YET, do work that does not need the slot, then run it again. Release a slot as "
+              f"prints NOT YET (exit code {LEASE_REFUSED}), do work that does not need the slot, then run it again. Release a slot as "
               "soon as you are done with it; anything you still hold is released when the job ends. "
               "If one task needs several slots of a resource at once, add --count N."]
     floored = [name for name, spec in CONFIG["resources"].items() if spec.get("min_free_gib") or spec.get("min_free_vram_gib")]
@@ -3039,9 +3039,18 @@ def _holder(args):
     return getattr(args, "holder", None), False
 
 
+LEASE_REFUSED = 3       # exit code of `lease` for every answer but GRANTED (1 is a crash, 2 a wrong option)
+
+
+def run_lease(args):
+    """`lease` as a command: exit 0 only when the slot is held, so `lease ... && <work>` cannot go on without it."""
+    if cmd_lease(args) is not True:
+        sys.exit(LEASE_REFUSED)
+
+
 def cmd_lease(args):
-    """Take a slot on a shared resource, waiting for one. A sandboxed worker cannot write the
-    lease file: its runner sees this command start and takes the slot for it."""
+    """Take a slot on a shared resource, waiting for one; True only when it was granted. A sandboxed worker
+    cannot write the lease file: its runner sees this command start and takes the slot for it."""
     holder, is_job = _holder(args)
     resource = args.resource
     if not holder or not re.fullmatch(r"[\w.-]+", holder) or (is_job and _worker_job(holder) is None):
@@ -3077,7 +3086,7 @@ def cmd_lease(args):
             else:
                 out(f"GRANTED: {resource} slots {', '.join(str(n) for n in got['slots'])}."
                     + (f" Use: {', '.join(values)}" if values else "") + " Release them as soon as you are done.")
-            return
+            return True
         reason = got["reason"]
         if got.get("unknown") or time.time() - since >= wait_s:
             break
@@ -3143,7 +3152,7 @@ def lease_quiet(args, holder, is_job, wait_s):
             out(f"GRANTED: quiet window until {time.strftime('%H:%M', time.localtime(got['until']))} ({left} min): "
                 f"every slot of {', '.join(got['kinds'])} is yours, and nobody else gets one meanwhile. It ends by "
                 "itself then; give it back sooner with `release quiet`.")
-            return
+            return True
         if got.get("unknown"):
             out(f"NOT GRANTED: {got['reason']}.")
             return
@@ -4435,7 +4444,11 @@ def main():
     an.add_argument("text", nargs="+")
     an.set_defaults(fn=cmd_answer)
 
-    le = sub.add_parser("lease", help="take a slot on a shared resource, waiting for one")
+    le = sub.add_parser("lease", help="take a slot on a shared resource, waiting for one (exits 3 unless GRANTED)",
+                        description="Take a slot on a shared resource, waiting for one. Exits 0 only when it prints "
+                                    f"GRANTED, and {LEASE_REFUSED} for every other answer (NOT YET, NOT GRANTED), so "
+                                    "`lease ... && <work>` stops without the slot. A pipe hides this: in "
+                                    "`lease ... | tail -1 && <work>` the shell sees tail's exit code.")
     le.add_argument("--job")
     le.add_argument("--as", dest="holder", help="holder name when not running inside a job")
     le.add_argument("--wait", type=float)
@@ -4449,7 +4462,7 @@ def main():
     le.add_argument("--kinds", help="quiet only: the resources to reserve, comma-separated (default: those marked "
                                     "\"quiet\": true in the config)")
     le.add_argument("resource", help="a configured resource, or `quiet` for every slot of several resources at once")
-    le.set_defaults(fn=cmd_lease)
+    le.set_defaults(fn=run_lease)
 
     rl = sub.add_parser("release", help="give a slot back (all of the holder's slots if no resource is named)")
     rl.add_argument("--job")
