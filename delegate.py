@@ -554,7 +554,9 @@ def _card_line(data, card):
     bits = [f"session: {card['session']}" if card.get("session") else "", card.get("agent") or "",
             ",".join(card.get("needs") or [])]
     extra = [b for b in bits if b]
+    quiet = planboard.no_news(card)
     flags = (" [HELD]" if card.get("state") == "held" else "") + (" [QUESTION OPEN]" if card.get("question") else "") \
+        + (f" [NO NEWS FOR {fmt_hours(quiet)}]" if quiet else "") \
         + (f" - {card['status']}" if card.get("status") else "")
     job = f" -> {card['job']} ({effective_status(JOBS_ROOT / card['job']).get('state', '?') if (JOBS_ROOT / card['job']).is_dir() else 'record pruned'})" \
         if card.get("job") else ""
@@ -654,6 +656,10 @@ def cmd_plan(args):
         elif action == "status":
             card = planboard.set_status(root, args.card, " ".join(args.text), by)
             out(f"STATUS: {card['id']}: {card.get('status') or '(cleared)'}")
+        elif action == "pause":
+            card = planboard.pause(root, args.card, by, " ".join(args.text))
+            out(f"PAUSED: {card['id']}: {card['title']} waits again at #{planboard.place(planboard.load(root), card)}"
+                + (f" - {card['status']}" if card.get("status") else ""))
         elif action == "start":
             card = planboard.begin(root, args.card, by)
             out(f"WORKING: {card['id']}: {card['title']} (finish it with: plan done {card['id']})")
@@ -796,6 +802,12 @@ def kill_tree(pid):
 def fmt_secs(s):
     s = int(s)
     return f"{s // 60}m{s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+def fmt_hours(s):
+    """A long time as "5h 20m" (or "40m")."""
+    h, m = divmod(int(s) // 60, 60)
+    return f"{h}h {m:02d}m" if h else f"{m}m"
 
 
 def cmdline_units(cmd):
@@ -3791,6 +3803,12 @@ def cmd_board(args):
         out(xkiro_line(now))
     plan = planboard.load(DELEGATE_ROOT)
     waiting_cards = planboard.waiting(plan)
+    for card in plan["cards"]:
+        quiet = planboard.no_news(card, now)
+        if quiet:
+            out(f"NO NEWS: {card['title']}" + (f" ({card['session']})" if card.get("session") else "")
+                + f" has been working with no new status for {fmt_hours(quiet)}. If it stopped for now: "
+                f"plan pause {card['id']} \"<where it stands>\"; if it goes on: plan status {card['id']} \"...\"")
     if waiting_cards:
         top = planboard.next_card(plan)
         working = sum(1 for c in plan["cards"] if c.get("state") == "working")
@@ -4570,6 +4588,9 @@ def main():
     p_status.add_argument("text", nargs="*")
     p_start = pls.add_parser("start", help="a session has started working on its card (relay jobs use run --card)")
     p_start.add_argument("card")
+    p_pause = pls.add_parser("pause", help="a working card is set aside for now: it waits again, with an optional new status")
+    p_pause.add_argument("card")
+    p_pause.add_argument("text", nargs="*", help="its new status (\"stopped for the day; next: ...\")")
     p_done = pls.add_parser("done", help="the card's work is finished: it shows under Done and stays in the history")
     p_done.add_argument("card")
     p_done.add_argument("--note", help="what came of it (a commit, a release, a link)")

@@ -648,7 +648,7 @@ def snapshot(hours, demo=False):
 
 CARD_FIELDS = ('id', 'title', 'state', 'agent', 'needs', 'notes', 'links', 'brief', 'cwd', 'owner', 'question',
                'answer', 'job', 'added_by', 'created', 'updated', 'nudged', 'started', 'session', 'status', 'done_at',
-               'done_note')
+               'done_note', 'status_at')
 DONE_CARD_DAYS, DONE_CARDS = 7, 20
 
 
@@ -670,6 +670,7 @@ def plan_snapshot(demo=False):
         card['column'] = 'planned'
         if c.get('state') == 'working':
             card['column'] = 'running'
+            card['no_news'] = planboard.no_news(c, now)
         elif c.get('state') == 'done':
             card['column'] = 'done'
             if now - (c.get('done_at') or 0) > DONE_CARD_DAYS * 86400:
@@ -712,7 +713,7 @@ PAGE_BY = 'owner'       # how a change made on the page is named in the plan's h
 
 def plan_post(body):
     """A change to the plan from the queue page (the PIN is already checked): move, hold, answer, add, set a
-    card's status or mark it done.
+    card's status, pause it or mark it done.
     Returns (status, reply)."""
     action = str(body.get('action', ''))
     card = str(body.get('card', ''))
@@ -739,6 +740,9 @@ def plan_post(body):
         if action == 'status':
             changed = planboard.set_status(root, card, str(body.get('text', ''))[:planboard.STATUS_CHARS * 2], PAGE_BY)
             return 200, dict(ok=True, status=changed.get('status'))
+        if action == 'pause':
+            paused = planboard.pause(root, card, PAGE_BY, str(body.get('text', ''))[:planboard.STATUS_CHARS * 2])
+            return 200, dict(ok=True, place=planboard.place(planboard.load(root), paused))
         if action == 'done':
             planboard.finish(root, card, PAGE_BY, str(body.get('text', ''))[:300])
             return 200, dict(ok=True)

@@ -126,12 +126,46 @@ class SessionCardTests(Base):
         self.assertIn("STARTED OR DONE:", self.cli("plan"))
 
 
+class PauseTests(Base):
+    def test_a_working_card_is_paused_back_into_its_place(self):
+        a = P.add(self.td, "First", "s", session="Release 2")
+        b = P.add(self.td, "Second", "s", session="Release 2")
+        P.add(self.td, "Third", "s")
+        P.begin(self.td, b["id"], "s")
+        out = self.cli("plan", "pause", b["id"], "stopped", "for", "the", "day;", "next:", "the", "menus")
+        self.assertIn("waits again at #2 - stopped for the day; next: the menus", out)
+        card = P.find(P.load(self.td), b["id"])
+        self.assertEqual((card["state"], card.get("started")), ("planned", None))
+        self.assertEqual(P.load(self.td)["log"][-1]["what"], "paused, waits again: stopped for the day; next: the menus")
+        P.begin(self.td, b["id"], "s")
+        P.pause(self.td, b["id"], "s")                              # no new status: the old one stays
+        self.assertEqual(P.find(P.load(self.td), b["id"])["status"], "stopped for the day; next: the menus")
+        for wrong in (a["id"], "2"):                                # not working; a number
+            with self.assertRaises(SystemExit):
+                self.cli("plan", "pause", wrong)
+
+    def test_a_card_working_for_hours_without_news_is_pointed_out(self):
+        card = P.add(self.td, "Long one", "s", session="Release 2")
+        P.begin(self.td, card["id"], "s", now=time.time() - 5 * 3600)
+        self.assertGreater(P.no_news(P.find(P.load(self.td), card["id"])), 5 * 3600 - 60)
+        self.assertIn("[NO NEWS FOR 5h 00m]", self.cli("plan"))
+        board = io.StringIO()
+        with contextlib.redirect_stdout(board):
+            D.cmd_board(D.argparse.Namespace(hours=12, all=False, json=False, wide=False, owner=None))
+        self.assertIn("NO NEWS: Long one (Release 2) has been working with no new status for 5h 00m", board.getvalue())
+        self.assertIn(f"plan pause {card['id']}", board.getvalue())
+        P.set_status(self.td, card["id"], "halfway", "s")           # news
+        self.assertIsNone(P.no_news(P.find(P.load(self.td), card["id"])))
+        self.assertNotIn("NO NEWS", self.cli("plan"))
+
+
 class NumberTests(Base):
     def test_a_command_that_changes_a_card_refuses_its_number(self):
         P.add(self.td, "First", "s")
         second = P.add(self.td, "Second", "s")
         for argv in (["move", "2", "--to", "1"], ["hold", "#2"], ["edit", "2", "--title", "x"], ["ask", "2", "why"],
-                     ["answer", "2", "x"], ["status", "2", "x"], ["start", "2"], ["done", "2"], ["unlink", "2"], ["drop", "2"]):
+                     ["answer", "2", "x"], ["status", "2", "x"], ["start", "2"], ["pause", "2"], ["done", "2"], ["unlink", "2"],
+                     ["drop", "2"]):
             with self.assertRaises(SystemExit) as refused:
                 self.cli("plan", *argv)
             self.assertIn(f"#2 is now {second['id']} (Second)", str(refused.exception), argv)
@@ -313,6 +347,11 @@ class PageTests(Base):
         self.assertEqual(P.find(P.load(self.td), body["card"])["added_by"], "owner")
         self.assertEqual(self.post(pin="4821", action="status", card=a["id"], text="waiting on art")[1]["status"],
                          "waiting on art")
+        P.begin(self.td, b["id"], "s", now=time.time() - 4 * 3600)
+        self.assertGreater([c for c in json.loads(self.get("/api/plan"))["cards"] if c["id"] == b["id"]][0]["no_news"], 0)
+        self.assertEqual(self.post(pin="4821", action="pause", card=b["id"])[0], 200)
+        self.assertEqual(P.find(P.load(self.td), b["id"])["state"], "planned")
+        self.assertEqual(self.post(pin="4821", action="pause", card=b["id"])[0], 409)     # not working now
         self.assertEqual(self.post(pin="4821", action="done", card=a["id"])[0], 200)
         self.assertEqual(P.find(P.load(self.td), a["id"])["state"], "done")
         self.assertEqual(self.post(pin="4821", action="done", card=a["id"])[0], 409)

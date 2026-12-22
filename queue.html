@@ -235,6 +235,7 @@ function startedCard(c) {
   const chips = el('div', 'chips');
   if (c.session) chips.append(chip(c.session, 'sess'));
   if (c.state === 'working') chips.append(chip('working since ' + ago(c.started), 'run'));
+  if (c.no_news) chips.append(chip('no news for ' + dur(c.no_news), 'warn'));
   else if (c.state === 'done') { chips.append(chip('done ' + ago(c.done_at), 'next')); if (c.done_note) card.append(el('div', 'm', c.done_note)); }
   else if (c.job_state === 'pruned') chips.append(chip('job record pruned'));
   else if (c.column === 'running') chips.append(chip(c.phase ? 'stage: ' + c.phase : c.job_state, 'run'));
@@ -249,7 +250,13 @@ function startedCard(c) {
   if (c.state === 'working' && snap.can_edit) {
     const err = el('div', 'err'), ctl = el('div', 'ctl');
     const [edit, more] = statusAndDone(c, err);
-    ctl.append(...more);
+    const pause = el('button', '', 'Pause');
+    pause.title = 'Stopped for now: it waits again in Up next';
+    pause.onclick = () => {
+      if (!pause.dataset.armed) { pause.dataset.armed = '1'; pause.textContent = 'Pause it?'; setTimeout(() => { delete pause.dataset.armed; pause.textContent = 'Pause'; }, 4000); return; }
+      act({action: 'pause', card: c.id}, err);
+    };
+    ctl.append(more[0], pause, more[1]);
     card.append(...edit, ctl, err);
   }
   return card;

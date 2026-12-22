@@ -120,7 +120,8 @@ card for its notes, brief, links and history. A card's status line shows under i
 the session doing the work; it moves to *Running* when that session starts on it and to *Done* when it is finished. The
 next card for a relay job is marked with the session that will be told to start it, and a question that session asked
 about a card shows on it in yellow. With `feed_pin` set you can drag cards into order (or use the arrows and **Make
-next**), **Hold** one back, set its **Status**, mark it **Done** (click twice), answer a card's question (the answer
+next**), **Hold** one back, set its **Status**, **Pause** a working card back into *Up next* or mark a card **Done**
+(both click twice), answer a card's question (the answer
 goes to that session's mail) and add a card with a title and notes. The page starts nothing: the owner session does that with
 `run --card`. *Recent changes* lists who moved, held, asked and started what.
 
@@ -137,7 +138,7 @@ screenshots on this page show invented demo jobs.
 Set `feed_pin` (four characters or more) and the feed, mission-control and Orbit pages gain an answer box on every
 waiting question and a message box on every running relay job. The page asks for the PIN once and remembers it in that
 browser. The PIN allows `answer`, `tell`, the review page's reviewed mark and, on the plan board, moving, holding,
-answering, adding, setting the status of and finishing cards. It cannot start, cancel or change jobs. Five wrong PINs from one address lock that address out for five minutes. Without `feed_pin` the
+answering, adding, setting the status of, pausing and finishing cards. It cannot start, cancel or change jobs. Five wrong PINs from one address lock that address out for five minutes. Without `feed_pin` the
 feed stays read-only. The feed speaks plain HTTP, so anyone who can watch your network traffic can read the PIN: use it
 on a network you trust, and do not reuse a password.
 

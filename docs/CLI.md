@@ -276,6 +276,7 @@ shared resources it needs, notes on what was planned, designed or discussed, and
 | `plan answer <card> "<answer>"` | Answer it; the answer goes to the card's owner session as mail |
 | `plan status <card> "<a few words>"` | One line on where it stands, shown on the card; no text clears it |
 | `plan start <card>` | A session has started on its own card: it moves to *Running* |
+| `plan pause <card> ["<new status>"]` | It stopped for now (for the day, or until something else is done): it waits again in its place |
 | `plan done <card> [--note N]` | Its work is finished: it shows under *Done* for 7 days and stays in the history |
 | `plan unlink <card> [--why W]` | It was linked to the wrong job: it waits again, and the job is not touched |
 | `plan drop <card> [--why W]` | Take it off the plan |
@@ -293,7 +294,9 @@ subcommand; default `$DELEGATE_OWNER`) is who the history says made the change. 
 Whenever queued jobs are checked (a job ends, `wait --any`, `run`, a running feed), the bridge looks at the first card
 that is neither held nor a session card: if a relay slot is free, no queued job waits, no quiet window is held and the resources the card needs
 have a free slot, it sends the card's owner (`plan_owner` unless the card names one) a message with the `run` line that
-starts it, at most once every 30 minutes. A card whose question is open is not offered. `board` shows how many cards
+starts it, at most once every 30 minutes. A session card that has been working for more than 3 hours without a new
+status shows `NO NEWS FOR …` in `plan` and on `board`: pause it, or give it a status, so the board does not say it is
+being worked on when it is not. A card whose question is open is not offered. `board` shows how many cards
 wait, the next one, and any open question.
 
 ## Old jobs: `prune` and `keep`

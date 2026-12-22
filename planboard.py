@@ -31,6 +31,7 @@ CARD_ID = re.compile(r"c-\d{8}-\d{6}-[0-9a-f]{4}")
 NAME = re.compile(r"[\w.-]{1,64}")
 TITLE_CHARS, NOTES_CHARS, TEXT_CHARS, LINK_CHARS, MAX_LINKS, MAX_NEEDS = 120, 8000, 4000, 500, 12, 8
 STATUS_CHARS, SESSION_CHARS = 80, 60
+NO_NEWS_HOURS = 3       # a working card whose status has not changed for this long is shown as having no news
 LOG_KEEP = 500
 EDITABLE = ("title", "brief", "agent", "cwd", "needs", "notes", "links", "owner", "session", "status")
 
@@ -281,9 +282,37 @@ def set_status(root, ref, text, by, now=None):
         card = find(data, ref)
         if card.get("state") == "dropped":
             raise ValueError(f"{card['id']} was dropped")
-        card.update(status=text or None, updated=now)
+        card.update(status=text or None, status_at=now, updated=now)
         _log(data, card, by, f"status: {text}" if text else "status cleared", now)
         return dict(card)
+
+
+def pause(root, ref, by, status="", now=None):
+    """A working card whose session has stopped for now (for the day, or until something else is done): it waits
+    again where it was, with a new status if one is given. Returns the card."""
+    now = time.time() if now is None else now
+    status = _one_line(status, STATUS_CHARS)
+    with editing(root) as data:
+        card = find(data, ref)
+        if card.get("state") != "working":
+            raise ValueError(f"{card['id']} is {card.get('state')}, not working")
+        card.pop("started", None)
+        card.pop("nudged", None)
+        card.update(state="planned", updated=now)
+        if status:
+            card.update(status=status, status_at=now)
+        _log(data, card, by, "paused, waits again" + (f": {status}" if status else ""), now)
+        return dict(card)
+
+
+def no_news(card, now=None):
+    """Seconds since a working card last had news (it started or its status changed), when that is longer than
+    NO_NEWS_HOURS; else None."""
+    if card.get("state") != "working":
+        return None
+    now = time.time() if now is None else now
+    since = now - max(card.get("started") or 0, card.get("status_at") or 0)
+    return since if since > NO_NEWS_HOURS * 3600 else None
 
 
 def begin(root, ref, by, now=None):
