@@ -79,6 +79,9 @@ class CardTests(Base):
         card = P.add(self.td, "  A\x07 title\n", "x", notes="line 1\nline 2\x00")
         self.assertEqual(card["title"], "A title")
         self.assertEqual(card["notes"], "line 1\nline 2")
+        long = P.add(self.td, "t", "x", status="s" * 300)
+        self.assertEqual(len(long["status"]), P.STATUS_CHARS)
+        self.assertEqual(P.STATUS_CHARS, 240)
         for bad in (dict(title=""), dict(title="t", agent="no spaces"), dict(title="t", needs=["a b"])):
             with self.assertRaises(ValueError):
                 P.add(self.td, by="x", **bad)

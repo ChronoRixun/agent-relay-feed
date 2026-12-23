@@ -32,7 +32,7 @@ import codex_agents as CX
 import planboard
 import delegate as D
 import results as R
-from delegate_config import CONFIG, ignored_activity_path, normalize_path, repetition
+from delegate_config import CONFIG, ignored_activity_path, normalize_path, repetition, worker_command
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / 'feed.html'
@@ -293,6 +293,8 @@ def _parse_activity(path):
         c = _CMD.match(rest)
         if c:
             ev = dict(t=t, kind='command', rc=int(c.group(1)), **humanize_command(c.group(2)))
+            if ev['rc'] == D.LEASE_REFUSED and worker_command(c.group(2))[0] == 'lease':
+                ev['refused'] = True    # the slot was not free: an answer, not a failure
             events.append(ev)
             continue
         if rest.startswith('tool '):
@@ -402,7 +404,7 @@ def job_summary(jd, now):
         stalled=running and idle > STALL_S and not info['question'], loop=running and loop, retries=retries,
         now_msg=msgs[-1]['text'] if msgs else None, now_msg_t=msgs[-1]['t'] if msgs else None,
         current=cmds[-1] if cmds else None,
-        counts=dict(commands=len(cmds), failed=sum(1 for e in cmds if e.get('rc')),
+        counts=dict(commands=len(cmds), failed=sum(1 for e in cmds if e.get('rc') and not e.get('refused')),
                     files=sum(1 for e in events if e['kind'] == 'files'), messages=len(msgs),
                     errors=sum(1 for e in events if e['kind'] == 'error')),
         events=events[-60:],

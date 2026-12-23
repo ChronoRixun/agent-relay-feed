@@ -281,7 +281,7 @@ function timeline(d, lanes, width) {
       if (e.kind !== 'command') return;
       const t = evTime(e.t, now);
       if (t === null || t < a || t > b + 2) return;
-      out += `<line x1="${x(t)}" x2="${x(t)}" y1="${ty - 5}" y2="${ty - 1}" stroke="${e.rc ? 'var(--red)' : p.c}" stroke-opacity="${e.rc ? 1 : .75}" stroke-width="1.4"/>`;
+      out += `<line x1="${x(t)}" x2="${x(t)}" y1="${ty - 5}" y2="${ty - 1}" stroke="${e.rc && !e.refused ? 'var(--red)' : p.c}" stroke-opacity="${e.rc ? 1 : .75}" stroke-width="1.4"/>`;
     });
     const st = status(j), hc = st === 'ask' ? 'var(--violet)' : st === 'quiet' ? 'var(--amber)' : st === 'loop' ? 'var(--red)' : p.c;
     if (live) {

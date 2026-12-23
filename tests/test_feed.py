@@ -73,6 +73,19 @@ class HumanizerTests(unittest.TestCase):
             self.assertEqual([e['verb'] for e in events], ['git diff', 'Read'])
             self.assertEqual(events[0]['rc'], 1)
 
+
+    def test_a_lease_that_was_not_granted_is_an_answer_not_a_failure(self):
+        with temporary_directory() as td:
+            path = Path(td) / 'a.log'
+            lease = 'python "D:/x/delegate.py" lease --job job-1 build --wait 240'
+            path.write_text(f'10:00:00  command (exit 3): {lease}\n'            # NOT YET
+                            f'10:00:05  command (exit 3): python make.py\n'     # a real failure that exits 3
+                            f'10:00:09  command (exit 1): {lease}\n'            # the bridge itself failed
+                            f'10:00:12  command (exit 0): {lease}\n', encoding='utf-8')
+            events, _ = F.parse_activity(path)
+            self.assertEqual([bool(e.get('refused')) for e in events], [True, False, False, False])
+            self.assertEqual(sum(1 for e in events if e.get('rc') and not e.get('refused')), 2)
+
     def test_unchanged_activity_is_not_parsed_again(self):
         with temporary_directory() as td, patch.object(F, '_activity_cache', {}):
             path = Path(td) / 'activity.log'

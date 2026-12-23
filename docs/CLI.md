@@ -274,7 +274,7 @@ shared resources it needs, notes on what was planned, designed or discussed, and
 | `plan hold <card> [--undo]` | Keep it from starting; it keeps its place |
 | `plan ask <card> "<question>"` | Ask the owner about it; the card is not offered again until they answer |
 | `plan answer <card> "<answer>"` | Answer it; the answer goes to the card's owner session as mail |
-| `plan status <card> "<a few words>"` | One line on where it stands, shown on the card; no text clears it |
+| `plan status <card> "<a few words>"` | One line (up to 240 characters) on where it stands, shown in full on the card; no text clears it |
 | `plan start <card>` | A session has started on its own card: it moves to *Running* |
 | `plan pause <card> ["<new status>"]` | It stopped for now (for the day, or until something else is done): it waits again in its place |
 | `plan done <card> [--note N]` | Its work is finished: it shows under *Done* for 7 days and stays in the history |

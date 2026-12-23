@@ -51,7 +51,7 @@ main { padding: 14px 16px 30px; }
 .chip.bad { color: var(--red); border-color: var(--red); }
 .chip.run { color: var(--blue); border-color: var(--blue); }
 .chip.sess { color: var(--violet); border-color: var(--violet); }
-.st { font-size: 12.5px; margin-top: 3px; }
+.st { font-size: 12.5px; margin-top: 3px; overflow-wrap: anywhere; }
 .st::before { content: "● "; color: var(--violet); }
 .ctl input { font: inherit; font-size: 12.5px; flex: 1; min-width: 120px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--panel); color: var(--ink); padding: 2px 6px; }
@@ -156,7 +156,7 @@ function statusAndDone(c, err) {
   const out = [];
   if (statusEdit === c.id) {
     const box = el('div', 'ctl');
-    const inp = el('input'); inp.maxLength = 80; inp.value = c.status || ''; inp.placeholder = 'Where it stands, in a few words';
+    const inp = el('input'); inp.maxLength = 240; inp.value = c.status || ''; inp.placeholder = 'Where it stands, in a few words';
     const save = el('button', '', 'Save');
     save.onclick = () => { statusEdit = null; act({action: 'status', card: c.id, text: inp.value}, err); };
     const cancel = el('button', '', 'Cancel');

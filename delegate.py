@@ -4559,7 +4559,7 @@ def main():
         sp.add_argument("--link", action="append", help="a design doc, discussion or other reference; repeatable")
         sp.add_argument("--owner", help="the session told when it can start (default: plan_owner)")
         sp.add_argument("--session", help="work this session does itself, not a relay job: never offered as next up")
-        sp.add_argument("--status", help="one line on where it stands (\"needs the owner's go\", \"waiting on X\")")
+        sp.add_argument("--status", help="one line, up to 240 characters, on where it stands (\"needs the owner's go\", \"waiting on X\")")
     p_add = pls.add_parser("add", help="add a card at the end (or --at N)")
     p_add.add_argument("title")
     p_add.add_argument("--at", type=int, help="put it at this place (1 = next)")
