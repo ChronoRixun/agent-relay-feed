@@ -74,6 +74,26 @@ class HumanizerTests(unittest.TestCase):
             self.assertEqual(events[0]['rc'], 1)
 
 
+    def test_a_lease_through_powershell_is_told_from_what_it_printed(self):
+        import delegate as D
+        lease = 'pwsh.exe -Command \'python "D:/x/delegate.py" lease --job job-1 build --wait 0\''
+        def done(command, code, output):
+            return dict(type='item.completed', item=dict(type='command_execution', command=command, exit_code=code,
+                                                         aggregated_output=output))
+        lines = [D.summarize_event('codex', done(lease, 1, 'NOT YET: every slot is taken (slot 1: a). Do not use build now.')),
+                 D.summarize_event('codex', done(lease, 1, 'NOT GRANTED: give --job <your job id>')),
+                 D.summarize_event('codex', done(lease, 1, 'Traceback (most recent call last):\nOSError: no space')),
+                 D.summarize_event('codex', done(lease, 0, 'GRANTED: build slot 1.')),
+                 D.summarize_event('codex', done('pwsh.exe -Command "make"', 1, 'NOT YET: this is make talking'))]
+        self.assertEqual([', not granted' in l for l in lines], [True, True, False, False, False])
+        with temporary_directory() as td:
+            path = Path(td) / 'a.log'
+            path.write_text(''.join(f'10:00:0{i}  {l}\n' for i, l in enumerate(lines)), encoding='utf-8')
+            events, _ = F.parse_activity(path)
+        self.assertEqual([bool(e.get('refused')) for e in events], [True, True, False, False, False])
+        self.assertEqual([e['rc'] for e in events], [1, 1, 1, 0, 1])
+        self.assertTrue(all('lease' in e['raw'] for e in events[:4]))
+
     def test_a_lease_that_was_not_granted_is_an_answer_not_a_failure(self):
         with temporary_directory() as td:
             path = Path(td) / 'a.log'

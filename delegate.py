@@ -1118,6 +1118,18 @@ def agy_tool_text(info):
     return f"{info.get('name') or '?'}: {one_line(value, 300)}" if value else str(info.get("name") or "?")
 
 
+NOT_GRANTED_MARK = ", not granted"
+
+
+def not_granted_mark(item):
+    """", not granted" for a worker's `lease` that ended without the slot. It is told from what lease printed, not
+    from its exit code: PowerShell's `-Command`, which runs Codex's commands, turns lease's 3 into 1."""
+    if not item.get("exit_code") or worker_command(item.get("command"))[0] != "lease":
+        return ""
+    last = [l.strip() for l in str(item.get("aggregated_output") or "").splitlines() if l.strip()]
+    return NOT_GRANTED_MARK if last and last[-1].startswith(("NOT YET", "NOT GRANTED")) else ""
+
+
 def summarize_event(backend, ev):
     if backend == "claude-api":
         return claude_api.summarize(ev)
@@ -1148,7 +1160,7 @@ def summarize_event(backend, ev):
         item = ev.get("item") or {}
         it = item.get("type")
         if it == "command_execution":
-            return f"command (exit {item.get('exit_code')}): {one_line(item.get('command'), 300)}"
+            return f"command (exit {item.get('exit_code')}{not_granted_mark(item)}): {one_line(item.get('command'), 300)}"
         if it == "agent_message":
             return f"message: {one_line(item.get('text'), 400)}"
         if it == "file_change":

@@ -44,7 +44,7 @@ STALL_S = CONFIG["stall_seconds"]
 LOOP_N = CONFIG["loop_count"]
 
 _LINE = re.compile(r'^(?:\d{4}-\d\d-\d\d )?(\d\d:\d\d:\d\d)\s+(.*)$')
-_CMD = re.compile(r'^command \(exit (-?\d+)\):\s*(.*)$')
+_CMD = re.compile(r'^command \(exit (-?\d+)(, not granted)?\):\s*(.*)$')
 _KIND = re.compile(r'^(message|files changed|web search|mcp tool|error|ERROR|session|turn completed|job \S+ started)\b:?\s*(.*)$')
 _KIMI_TOOL = re.compile(r'tool (\w+): (\{.*?)(?=; tool \w+: \{|$)')
 _RETRY = re.compile(r'Reconnecting\.\.\.|Falling back from WebSockets|stream disconnected', re.I)
@@ -292,8 +292,8 @@ def _parse_activity(path):
             continue
         c = _CMD.match(rest)
         if c:
-            ev = dict(t=t, kind='command', rc=int(c.group(1)), **humanize_command(c.group(2)))
-            if ev['rc'] == D.LEASE_REFUSED and worker_command(c.group(2))[0] == 'lease':
+            ev = dict(t=t, kind='command', rc=int(c.group(1)), **humanize_command(c.group(3)))
+            if c.group(2) or (ev['rc'] == D.LEASE_REFUSED and worker_command(c.group(3))[0] == 'lease'):
                 ev['refused'] = True    # the slot was not free: an answer, not a failure
             events.append(ev)
             continue
