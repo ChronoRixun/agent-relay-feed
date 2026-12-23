@@ -2,6 +2,7 @@
 # Copyright 2026 ChronoRixun
 import contextlib
 import io
+import time
 import json
 import unittest
 from pathlib import Path
@@ -163,6 +164,49 @@ class LeaseCommandTests(unittest.TestCase):
             code, text = self.command('--job', 'job-a', 'build', '--wait', '5')
         self.assertEqual(code, D.LEASE_REFUSED)
         self.assertIn('too long to wait', text)
+
+    def test_a_remote_slot_is_for_named_holders_only(self):
+        remote = dict(RESOURCES, **{'build-pc': dict(slots=1, remote='the build PC', rule='a build on the build PC')})
+        make_job(self.td, 'job-a')
+        with patch.dict(D.CONFIG, resources=remote):
+            code, text = self.command('--job', 'job-a', 'build-pc', '--wait', '0')
+            self.assertEqual(code, D.LEASE_REFUSED)
+            self.assertIn('build-pc is on the build PC, not this machine', text)
+            got = D.take_slot('build-pc', 'job-a', job=True)          # the runner's way, for a sandboxed worker
+            self.assertFalse(got['ok'])
+            self.assertNotIn('build-pc', D.resource_rules('job-a'))     # not in what jobs are told
+            self.assertIn('build (', D.resource_rules('job-a'))
+            code, text = self.command('--as', 'build-pc-a', 'build-pc', '--wait', '0', '--hours', '8')
+            self.assertEqual(code, 0)
+            self.assertIn('It is held until', text)
+            row = [r for r in D.slots_data()['resources'] if r['name'] == 'build-pc'][0]
+            self.assertEqual(row['remote'], 'the build PC')
+            self.assertAlmostEqual(row['held'][0]['until'] - time.time(), 8 * 3600, delta=60)
+            self.assertIn('build-pc (on the build PC) 1/1: build-pc-a (', '\n'.join(D.slot_lines()))
+            self.assertIn(', until ', '\n'.join(D.slot_lines()))
+            self.command('--as', 'build-pc-a', 'build-pc', '--wait', '0', '--hours', '2')    # asking again: a new length
+            row = [r for r in D.slots_data()['resources'] if r['name'] == 'build-pc'][0]
+            self.assertAlmostEqual(row['held'][0]['until'] - time.time(), 2 * 3600, delta=60)
+            for argv in (['--job', 'job-a', 'build', '--hours', '2'], ['--as', 'x', 'build', '--hours', '30'],
+                         ['--as', 'x', 'build', '--hours', '0']):
+                code, text = self.command(*argv, '--wait', '0')
+                self.assertEqual(code, D.LEASE_REFUSED, argv)
+                self.assertIn('--hours is for a named holder', text)
+
+    def test_settings_that_act_on_this_machine_are_dropped_from_a_remote_slot(self):
+        import delegate_config as C
+        path = Path(self.td) / 'config.json'
+        path.write_text(json.dumps(dict(resources=dict(
+            **{'build-pc': dict(slots=1, remote='the build PC', quiet=True, yield_to=['Game.exe'], min_free_gib=16, rule='r')},
+            build=dict(slots=1, quiet=True)))), encoding='utf-8')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            config = C.load_config(path)
+        self.assertEqual(config['resources']['build-pc'], dict(slots=1, remote='the build PC', rule='r'))
+        self.assertEqual(config['resources']['build'], dict(slots=1, quiet=True))
+        self.assertIn("resource 'build-pc' is on the build PC: ignoring quiet, yield_to, min_free_gib", err.getvalue())
+        self.assertFalse(C._valid('resources', {'build-pc': dict(slots=1, remote='')}))
+        self.assertFalse(C._valid('resources', {'build-pc': dict(slots=1, remote=3)}))
 
     def test_grant_hands_over_the_value(self):
         make_job(self.td, 'job-a')

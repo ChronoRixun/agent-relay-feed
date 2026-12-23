@@ -2981,13 +2981,17 @@ def drain_decision(resource, spec, waiters, entries, now):
     return None, None, notes
 
 
-def take_slot(resource, holder, job=True, count=1, minutes=None, kinds=None, gib=None, vram_gib=None, floor=None):
+def take_slot(resource, holder, job=True, count=1, minutes=None, kinds=None, gib=None, vram_gib=None, floor=None,
+              ttl=None):
     if resource == leases.QUIET:
         kinds = kinds or quiet_kinds()
         return leases.quiet_acquire(
             DELEGATE_ROOT, CONFIG["resources"], holder, kinds, minutes, job=job, is_job_alive=job_running,
             blocked=lambda: sorted({p for k in kinds for p in owner_programs((CONFIG["resources"].get(k) or {}).get("yield_to"))}))
     spec = CONFIG["resources"].get(resource) or {}
+    if job and spec.get("remote"):     # also a sandboxed worker's lease, taken by its runner, and `bg --lease`
+        return dict(ok=False, unknown=True, slot=None, value=None,
+                    reason=f"{resource} is on {spec['remote']}, not this machine: a job here cannot use it")
     need = dict(gib=gib if gib is not None else spec.get("default_gib"),
                 vram_gib=vram_gib if vram_gib is not None else spec.get("default_vram_gib"))
     ask = {k: v for k, v in dict(count=count, gib=need["gib"], vram_gib=need["vram_gib"], floor=floor).items() if v}
@@ -2996,7 +3000,7 @@ def take_slot(resource, holder, job=True, count=1, minutes=None, kinds=None, gib
                           need={k: v for k, v in need.items() if v}, memory=memory_guard(resource, spec, need, floor),
                           drain=(lambda waiters, entries, now: drain_decision(resource, spec, waiters, entries, now)[:2]
                                  if spec.get("drain_after_minutes") else None),
-                          ask=ask)
+                          ask=ask, ttl=ttl)
 
 
 def settle_slots():
@@ -3034,6 +3038,8 @@ def resource_rules(job):
              "them too. Before you do what a line describes, take its slot and wait until it is GRANTED. "
              "Never go ahead without the slot, and use exactly the value a grant gives you (for example a folder)."]
     for name, spec in CONFIG["resources"].items():
+        if spec.get("remote"):
+            continue            # on another machine: nothing a job here may use
         n = spec.get("slots", 1)
         lines.append(f"  - {name} ({n} slot{'s' if n != 1 else ''}): {spec.get('rule') or 'any use of it'}"
                      + (BASELINE_RULE if spec.get("baseline") else ""))
@@ -3069,6 +3075,7 @@ def _holder(args):
 
 
 LEASE_REFUSED = 3       # exit code of `lease` for every answer but GRANTED (1 is a crash, 2 a wrong option)
+MAX_HOLD_HOURS = 24     # the longest a named holder may ask for with --hours
 
 
 def run_lease(args):
@@ -3089,6 +3096,17 @@ def cmd_lease(args):
     wait_s = CONFIG["ask_wait_seconds"] if args.wait is None else args.wait
     if resource == leases.QUIET:
         return lease_quiet(args, holder, is_job, wait_s)
+    remote = (CONFIG["resources"].get(resource) or {}).get("remote")
+    if remote and is_job:
+        out(f"NOT GRANTED: {resource} is on {remote}, not this machine: a job here cannot use it. A session leases it "
+            f"with --as for work done on {remote}.")
+        return
+    hours = getattr(args, "hours", None)
+    if hours is not None and (is_job or not 0 < hours <= MAX_HOLD_HOURS):
+        out(f"NOT GRANTED: --hours is for a named holder (--as), from more than 0 up to {MAX_HOLD_HOURS}; a job's "
+            "slots last as long as the job.")
+        return
+    ttl = hours * 3600 if hours else None
     count = max(1, getattr(args, "count", None) or 1)
     since, direct, reason = time.time(), True, None
     while True:
@@ -3096,7 +3114,7 @@ def cmd_lease(args):
         if direct:
             try:
                 got = take_slot(resource, holder, job=is_job, count=count, gib=getattr(args, "gib", None),
-                                vram_gib=getattr(args, "vram_gib", None), floor=getattr(args, "floor", None))
+                                vram_gib=getattr(args, "vram_gib", None), floor=getattr(args, "floor", None), ttl=ttl)
             except OSError:
                 direct = False
         if got is None:
@@ -3109,12 +3127,14 @@ def cmd_lease(args):
             note = partial_hold_note(resource, len(got["slots"]), is_job)
             if note:            # before GRANTED: scripts read the last line (`lease ... | tail -1`)
                 out(note)
+            until = "" if is_job else (f" It is held until {time.strftime('%H:%M', time.localtime(time.time() + (ttl or leases.DEFAULT_TTL_S)))}"
+                                       " unless released or leased again" + ("" if ttl else " (--hours N for longer)") + ".")
             if count == 1:
                 out(f"GRANTED: {resource} slot {got['slots'][0]}." + (f" Use: {values[0]}" if values else "")
-                    + " Release it as soon as you are done.")
+                    + " Release it as soon as you are done." + until)
             else:
                 out(f"GRANTED: {resource} slots {', '.join(str(n) for n in got['slots'])}."
-                    + (f" Use: {', '.join(values)}" if values else "") + " Release them as soon as you are done.")
+                    + (f" Use: {', '.join(values)}" if values else "") + " Release them as soon as you are done." + until)
             return True
         reason = got["reason"]
         if got.get("unknown") or time.time() - since >= wait_s:
@@ -3421,9 +3441,10 @@ def slot_lines(now=None):
         for k in q["kinds"] if not q["granted"] else []:
             queued.setdefault(k, q["holder"])
     for r in leases.snapshot(DELEGATE_ROOT, CONFIG["resources"], job_running, now):
-        holders = ", ".join(f"{h['holder']} ({fmt_secs(now - (h['since'] or now))}{estimate(h)}{doing(h['holder'])})"
+        holders = ", ".join(f"{h['holder']} ({fmt_secs(now - (h['since'] or now))}{estimate(h)}{doing(h['holder'])}"
+                            + (f", until {time.strftime('%H:%M', time.localtime(h['until']))}" if h.get("until") else "") + ")"
                             for h in r["held"]) or "free"
-        line = f"  {r['name']} {len(r['held'])}/{r['slots']}: {holders}"
+        line = f"  {r['name']}" + (f" (on {r['remote']})" if r.get("remote") else "") + f" {len(r['held'])}/{r['slots']}: {holders}"
         rspec = CONFIG["resources"].get(r["name"]) or {}
         draining, _why, drain_notes = drain_decision(r["name"], rspec, r["waiting"], r["held"], now)
         if draining:
@@ -3484,9 +3505,10 @@ def slots_data(now=None):
     for r in leases.snapshot(DELEGATE_ROOT, CONFIG["resources"], job_running, now):
         last = r.get("restored") or {}
         resources.append(dict(
-            name=r["name"], slots=r["slots"], free=r["slots"] - len(r["held"]),
+            name=r["name"], slots=r["slots"], free=r["slots"] - len(r["held"]), remote=r.get("remote"),
             held=[dict(slot=h.get("slot"), holder=h.get("holder"), since=h.get("since"), value=h.get("value"),
-                       stage=doing(h.get("holder")), gib=h.get("gib"), vram_gib=h.get("vram_gib")) for h in r["held"]],
+                       stage=doing(h.get("holder")), gib=h.get("gib"), vram_gib=h.get("vram_gib"), until=h.get("until"))
+                  for h in r["held"]],
             memory=memory_state(CONFIG["resources"].get(r["name"]) or {}),
             draining=drain_decision(r["name"], CONFIG["resources"].get(r["name"]) or {}, r["waiting"], r["held"], now)[0],
             waiting=[dict(holder=w.get("holder"), since=w.get("since")) for w in r["waiting"]],
@@ -4487,6 +4509,8 @@ def main():
     le.add_argument("--job")
     le.add_argument("--as", dest="holder", help="holder name when not running inside a job")
     le.add_argument("--wait", type=float)
+    le.add_argument("--hours", type=float, help=f"a named holder (--as): keep the slot this long, up to {MAX_HOLD_HOURS} "
+                                                "(default 3); asking again renews it")
     le.add_argument("--count", type=int, default=1, help="how many slots of the resource (all or none)")
     le.add_argument("--gib", type=float, help="RAM this work will use, in GiB (default: the resource's default_gib)")
     le.add_argument("--vram-gib", type=float, dest="vram_gib",

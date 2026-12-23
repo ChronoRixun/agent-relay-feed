@@ -28,6 +28,7 @@ same time:
 | `min_free_vram_gib`, `default_vram_gib` | The same for graphics memory (NVIDIA cards, read with `nvidia-smi`) |
 | `warmup_minutes` | How long a new holder's estimate counts before its memory shows in the measurement (default 5) |
 | `drain_after_minutes` | Optional: after this long, new leases give way to the oldest waiter; see [Draining for a long waiter](#draining-for-a-long-waiter) |
+| `remote` | Optional name of the machine the resource is on, such as `"the build PC"`; see [Slots on another machine](#slots-on-another-machine) |
 
 ## Leasing
 
@@ -35,7 +36,7 @@ Every job's prompt then lists these with their rules and tells the worker to run
 before such work and `release` afterwards. `lease` waits for a free slot and prints `GRANTED` (with the slot's value,
 such as the folder to use) or `NOT YET` with the reason. Slots a job still holds are freed when it ends, and a holder
 that died loses its slots. Anything outside a relay job, such as a Claude Code subagent, takes part with
-`lease --as <name> <resource>`; those slots expire after three hours unless leased again. A task that needs several
+`lease --as <name> <resource>`; those slots expire after three hours unless leased again (or `--hours N`, up to 24). A task that needs several
 slots of one resource at once (a host and a guest copy) asks with `lease --count 2`: it gets all of them or none. A
 `bg` job takes its slots with `--lease <name>` or `--lease <name>:2` ([CLI](CLI.md#long-commands-bg)).
 
@@ -221,6 +222,27 @@ Limits:
   until they have finished, so that a half-changed state is never saved. If one of them keeps its slot for a long time
   without using the resource, release that slot by hand once you are sure nothing is running.
 - Whatever the owner's own program writes to that state while agents hold slots is put back too.
+
+## Slots on another machine
+
+A resource can stand for another computer, such as a second PC for builds or a laptop for short test runs. A session
+on this machine holds its slot for the work done there, so nothing has to run on the other machine; the bridge has no
+way to see or stop what happens there either, so the slot is an agreement between sessions.
+
+```json
+"second-pc": {"slots": 1, "remote": "the build PC", "rule": "a build or a test run on the build PC"}
+```
+
+- **Held by name.** A session takes the slot with `lease --as <name> second-pc` for the work done there, and gives it
+  back with `release`. Jobs on this machine cannot lease it, and the instructions they get do not list it.
+- **Longer holds.** A named holder's slot lasts 3 hours unless it is leased again. For longer work, ask for more:
+  `lease --as <name> second-pc --hours 8` (up to 24). Asking again, with or without `--hours`, renews it. `slots` and
+  the feed show when each named hold ends (`until 18:00`).
+- **Labelled.** `slots`, `board` and the feed show the resource as `second-pc (on the build PC)`, and `slots --json` gives
+  `remote`.
+- **Settings that act on this machine are dropped**, with a warning when the config is read: `quiet`, `yield_to`,
+  `watch`, `baseline` and the memory floors. A quiet window here does not cover the other machine, and that machine's
+  free memory and running programs cannot be seen from here.
 
 ## What slots cannot do
 

@@ -146,7 +146,7 @@ class SlotsAndQuestionsTests(unittest.TestCase):
         D.take_slot('build', 'job-a')
         D.take_slot('build', 'reviewer', job=False)
         line = next(l for l in D.slot_lines() if l.strip().startswith('build'))
-        self.assertRegex(line, r'build 2/2: job-a \(\d+s, running the e2e suite\), reviewer \(\d+s\)')
+        self.assertRegex(line, r'build 2/2: job-a \(\d+s, running the e2e suite\), reviewer \(\d+s, until \d\d:\d\d\)')
 
     def test_a_lease_inside_a_job_counts_as_that_job(self):
         make_job(self.td, 'job-a')

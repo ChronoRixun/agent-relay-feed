@@ -221,6 +221,8 @@ def acquire(root, resources, resource, holder, *, job=True, is_job_alive=lambda 
         if len(mine) >= count:
             for e in mine:
                 e["t"] = now if not e.get("job") else e.get("t", now)
+                if ttl and not e.get("job"):
+                    e["ttl"] = ttl      # a named holder asking again may ask for a new length
             state[resource] = entries
             _stop_waiting(state, resource, holder)
             _save(root, state)
@@ -442,8 +444,10 @@ def snapshot(root, resources, is_job_alive=lambda job: True, now=None):
         saved, last = baseline.info(root, name) if spec.get("baseline") or baseline.is_open(root, name) else (None, None)
         rows.append(dict(
             name=name, slots=int(spec.get("slots", 1)), rule=spec.get("rule"),
+            remote=spec.get("remote"),
             held=[dict(slot=e.get("slot"), holder=e.get("holder"), value=e.get("value"), since=e.get("t"),
-                       gib=e.get("gib"), vram_gib=e.get("vram_gib"), granted=e.get("granted"))
+                       gib=e.get("gib"), vram_gib=e.get("vram_gib"), granted=e.get("granted"),
+                       until=None if e.get("job") else e.get("t", now) + e.get("ttl", DEFAULT_TTL_S))
                   for e in sorted(_live(state.get(name), is_job_alive, now), key=lambda e: e.get("slot", 0))],
             waiting=[dict(holder=h, since=w.get("since"), ask=w.get("ask"))
                      for h, w in sorted(_waiters(state, name, is_job_alive, now).items(),

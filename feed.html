@@ -315,13 +315,14 @@ function quietPills(list, now) {
 }
 function slots(list, now) {
   return list.map(r => {
-    const who = r.held.map(h => `slot ${h.slot}: ${h.holder} (${dur(now - (h.since || now))})`).join('\n') || 'free';
+    const who = r.held.map(h => `slot ${h.slot}: ${h.holder} (${dur(now - (h.since || now))}`
+      + (h.until ? `, until ${new Date(h.until * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}` : '') + ')').join('\n') || 'free';
     const waiting = r.waiting || [];
     const tip = [who, ...waiting.map(w => `waiting: ${w.holder} (${dur(now - (w.since || now))})`),
                  ...(r.baseline ? ['shared state saved; put back when the last holder leaves'] : []),
                  ...(r.restored && r.restored.ok === false ? ['shared state NOT restored: ' + r.restored.error] : [])].join('\n');
     const cls = r.restored && r.restored.ok === false ? 'unknown' : r.held.length >= r.slots ? 'agent' : 'free';
-    return `<span class="pill ${cls}" title="${esc(tip)}"><span class="dot"></span>${esc(r.name)} ${r.held.length}/${r.slots}${waiting.length ? ` +${waiting.length} waiting` : ''}</span>`;
+    return `<span class="pill ${cls}" title="${esc(tip)}"><span class="dot"></span>${esc(r.name)}${r.remote ? ` (on ${esc(r.remote)})` : ''} ${r.held.length}/${r.slots}${waiting.length ? ` +${waiting.length} waiting` : ''}</span>`;
   }).join(' ');
 }
 function render(d) {

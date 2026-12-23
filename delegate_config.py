@@ -15,6 +15,9 @@ CONFIG_PATH = Path.home() / ".claude" / "delegate" / "config.json"
 # holders granted in the last warmup_minutes and this request's own, would drop below the floor.
 MEMORY_KEYS = ("min_free_gib", "default_gib", "min_free_vram_gib", "default_vram_gib", "warmup_minutes",
                "drain_after_minutes")
+# A resource on another machine ("remote": "the build PC") is leased here, by name, for work done there. These settings
+# look at or change this machine, so they are dropped from such a resource (with a warning).
+LOCAL_ONLY_KEYS = ("quiet", "yield_to", "watch", "baseline") + MEMORY_KEYS
 
 DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 # Address the feed listens on. Loopback by default; "0.0.0.0" shows the (read-only,
@@ -161,6 +164,7 @@ def _valid(key, value):
             and (spec.get("yield_to") is None or _strings(spec["yield_to"]))
             and (spec.get("watch") is None or _strings(spec["watch"]))
             and isinstance(spec.get("rule", ""), str)
+            and (spec.get("remote") is None or (isinstance(spec["remote"], str) and 0 < len(spec["remote"].strip()) <= 40))
             and all(spec.get(k) is None or (type(spec[k]) in (int, float) and math.isfinite(spec[k]) and spec[k] >= 0)
                     for k in MEMORY_KEYS)
             for name, spec in value.items())
@@ -197,6 +201,12 @@ def load_config(path=None):
             config[key] = value
         else:
             print(f"warning: ignoring config field {key!r}", file=sys.stderr)
+    for name, spec in config["resources"].items():
+        local = [k for k in LOCAL_ONLY_KEYS if spec.get("remote") and k in spec]
+        if local:
+            print(f"warning: resource {name!r} is on {spec['remote']}: ignoring {', '.join(local)}, which act on "
+                  "this machine", file=sys.stderr)
+            config["resources"][name] = {k: v for k, v in spec.items() if k not in local}
     return config
 
 
