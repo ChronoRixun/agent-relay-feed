@@ -245,7 +245,7 @@ function startedCard(c) {
     if (c.flags) chips.append(chip(c.flags + ' claim' + (c.flags > 1 ? 's' : '') + ' did not check out', 'warn'));
   }
   card.append(chips);
-  if (c.column === 'look') { const a = el('a', '', 'Open it on the Review page'); a.href = '/evidence'; a.style.fontSize = '12.5px'; card.append(a); }
+  if (c.column === 'look') { const a = el('a', '', 'Open it on the Review page'); a.href = '/evidence?job=' + encodeURIComponent(c.job || ''); a.style.fontSize = '12.5px'; card.append(a); }
   if (open.has(c.id)) card.append(detail(c));
   if (c.state === 'working' && snap.can_edit) {
     const err = el('div', 'err'), ctl = el('div', 'ctl');

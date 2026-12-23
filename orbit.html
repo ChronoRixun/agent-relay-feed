@@ -659,7 +659,7 @@ function card() {
      live && d.can_answer && j.source === 'relay' && j.backend !== 'shell'
        ? `<form data-send="tell" data-job="${esc(j.id)}" style="margin-top:14px"><input placeholder="Message this agent…" autocomplete="off"><button>Send</button></form>` : '') +
     (j.died ? `<div class="how">Resume it once from the session that started it.${j.resume ? ' ' + esc(cut(j.resume, 160)) : ''}</div>` : '') +
-    (!live && (j.flags || j.died) ? '<div class="how"><a href="/evidence">Open it on the Review page</a></div>' : '');
+    (!live && (j.flags || j.died) ? `<div class="how"><a href="/evidence?job=${encodeURIComponent(j.id)}">Open it on the Review page</a></div>` : '');
 }
 function pick(id) { selected = id; place(false); card(); if (phone) chrome(); }
 function hitAt(ev) {

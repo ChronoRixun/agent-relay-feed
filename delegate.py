@@ -924,7 +924,10 @@ def build_codex_cmd(meta, jd):
     exe = find_codex()
     mode = meta["mode"]
     cfg = ["-c", f'model_reasoning_effort="{meta["effort"]}"',
-           "-c", 'approval_policy="never"']
+           "-c", 'approval_policy="never"',
+           # no subagents: helpers a worker started would be out of the bridge's sight and slots, and Codex would
+           # otherwise list every agent in ~/.codex/agents (about a third of a job's starting input)
+           "-c", "agents.enabled=false"]
     if CONFIG["codex_exec_yield_ms"]:
         # how long one Codex script may run before it hands back to the model on its own
         cfg += ["-c", f'features.code_mode.default_exec_yield_time_ms={CONFIG["codex_exec_yield_ms"]}']
@@ -2079,6 +2082,8 @@ def cmd_run(args):
         if not mcp:         # a follow-up keeps the servers its session started with
             mcp = list(pmeta.get("mcp") or [])
         pmeta_for_resume = pmeta
+        if not getattr(args, "name", None) and pmeta.get("name"):
+            args.name = pmeta["name"]       # a follow-up keeps the name of the job it continues
 
     owner = (getattr(args, "owner", None) or os.environ.get("DELEGATE_OWNER") or "").strip()
     if not owner and pmeta_for_resume:
@@ -2109,6 +2114,11 @@ def cmd_run(args):
             out(f"CARD: {card['id']} {card['title']}")
         except (ValueError, OSError) as e:
             out(f"NOTE: the job runs, but plan card {card['id']} could not be marked started: {e}")
+    elif args.resume:
+        card = carry_card(args.resume, jd.name, owner or os.environ.get("DELEGATE_OWNER") or "run")
+        if card:
+            meta["card"] = card["id"]
+            out(f"CARD: {card['id']} {card['title']} (follows this follow-up)")
     if owner or card or prof["backend"] == "codex":
         if owner:
             meta["owner"] = owner
@@ -2454,6 +2464,15 @@ def start_ready():
 PLAN_OFFER_REPEAT_S = 1800      # an offered card that is still next is offered again after this long
 
 
+def carry_card(old_job, new_job, by):
+    """A follow-up of a job a plan card follows takes the card over, so the card shows the newest result. Returns
+    the card, or None when no card follows old_job (or it could not be changed)."""
+    try:
+        return planboard.follow(DELEGATE_ROOT, old_job, new_job, by)
+    except (ValueError, OSError):
+        return None
+
+
 def offer_next_card(now=None):
     """Tell the owner session of the plan board's next card that it can start now: a relay slot is free, no
     bridge-queued job is waiting, no quiet window is held and the shared resources it needs have a free slot.
@@ -2557,6 +2576,10 @@ def auto_resume(jd, meta, status, errors):
                                name=job_title(meta, jd.name), auto_resumes=meta.get("auto_resumes", 0) + 1,
                                resume_meta=meta,
                                extra={k: meta[k] for k in ("mcp", "owner") if meta.get(k)} or None)
+    followed = carry_card(jd.name, new.name, "auto-resume")
+    if followed:
+        new_meta["card"] = followed["id"]
+        save_json(new / "meta.json", new_meta)
     spawn_runner(new, new_meta)
     journal(jd, "resumed", new.name)
     return new.name

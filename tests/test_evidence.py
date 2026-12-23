@@ -59,6 +59,10 @@ class EvidenceTests(unittest.TestCase):
         st['finished'] = time.time() - 100 * 3600
         (self.jd / 'status.json').write_text(json.dumps(st), encoding='utf-8')
         self.assertEqual(F.evidence(12)['jobs'], [])
+        # a link to that one job (from a plan card) still finds it, and only it
+        self.assertEqual([j['id'] for j in F.evidence(12, 'job-a')['jobs']], ['job-a'])
+        for bad in ('../job-a', 'no-such-job', '', None):
+            self.assertEqual(F.evidence(12, bad)['jobs'], [], bad)
 
     def test_stale_file_is_marked(self):
         os.utime(self.shot, (1000, 1000))

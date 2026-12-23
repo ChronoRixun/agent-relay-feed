@@ -24,6 +24,8 @@ Codex relay jobs do not inherit your Codex tools: every MCP server and plugin in
 `-c <kind>.<name>.enabled=false`, and ChatGPT app connectors with `-c features.apps=false`, unless the name is listed
 in `codex_mcp_allow` / `codex_plugins_allow`. This keeps a background agent away from desktop control, messaging and
 account tools you use interactively. Names containing a dot cannot be addressed by `codex -c` and stay as configured.
+Codex subagents are off for relay jobs too (`-c agents.enabled=false`): a helper a worker started would be out of the
+bridge's sight and slots, and Codex would otherwise describe every agent in `~/.codex/agents` to each job.
 Kimi jobs are unaffected.
 
 A server only some jobs need (one that starts a virtual machine, say) can be offered instead of allowed: list it in

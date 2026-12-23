@@ -29,6 +29,7 @@ main { padding: 16px; display: grid; gap: 22px; }
 .item { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .item.bad { border-color: var(--red); } .item.seen { opacity: .62; }
 .job.done-review { opacity: .62; }
+.job.wanted { outline: 2px solid var(--blue, #2f6fd6); outline-offset: 4px; border-radius: 6px; }
 .jobhead { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 4px; }
 .jobhead h2 { margin: 0; flex: 1 1 260px; }
 .problems { margin: 0 0 10px; padding: 8px 12px; list-style: none; border-left: 3px solid var(--red); background: var(--soft);
@@ -90,6 +91,8 @@ function dur(s) { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600)
 function bytes(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B'; }
 const seen = new Set(JSON.parse(safeGet('evidence.seen') || '[]'));
 let data = null, current = null;
+const wanted = new URLSearchParams(location.search).get('job');     // a link to one job (from a plan card)
+let scrolled = false;
 { const t = safeGet('feed.theme'); if (t) document.documentElement.dataset.theme = t; }
 document.getElementById('hide').checked = safeGet('evidence.hide') === '1';
 
@@ -132,7 +135,7 @@ function section(j) {
     `${esc(j.verdict || j.state)}${j.flags ? ` · ${j.flags} flagged` : ''}</span>`;
   const problems = j.problems && j.problems.length && !j.reviewed
     ? `<ul class="problems">${j.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : '';
-  return `<section class="job ${j.reviewed ? 'done-review' : ''}">
+  return `<section class="job ${j.reviewed ? 'done-review' : ''}${j.id === wanted ? ' wanted' : ''}">
     <div class="jobhead"><h2>${esc(j.name)} ${badge} <span class="muted mono" style="font-weight:400;font-size:12px">${esc(j.label || '')} · finished ${dur(data.now - j.finished)} ago</span></h2>
       ${reviewButton(j)}</div>
     <p class="sum">${esc(j.summary || '')}</p>${problems}
@@ -140,14 +143,19 @@ function section(j) {
 }
 function render() {
   const hide = document.getElementById('hide').checked, main = document.getElementById('main');
-  const jobs = data.jobs.filter(j => !(hide && j.reviewed));
+  const jobs = data.jobs.filter(j => j.id === wanted || !(hide && j.reviewed));
   const waiting = data.jobs.filter(j => j.needs_look && !j.reviewed).length;
   document.getElementById('count').textContent = data.jobs.length
     ? `${waiting} need${waiting === 1 ? 's' : ''} a look · ${data.jobs.length} job${data.jobs.length === 1 ? '' : 's'} listed` : '';
   // jobs that still need a look first, newest first within each group
-  jobs.sort((a, b) => ((b.needs_look && !b.reviewed) - (a.needs_look && !a.reviewed)) || (b.finished - a.finished));
+  jobs.sort((a, b) => ((b.id === wanted) - (a.id === wanted)) || ((b.needs_look && !b.reviewed) - (a.needs_look && !a.reviewed)) || (b.finished - a.finished));
   main.innerHTML = jobs.length ? jobs.map(section).join('')
     : `<div class="empty">${data.jobs.length ? 'Everything listed has been reviewed.' : 'Nothing to review: no recent job needs a look or cites evidence.'}</div>`;
+  if (wanted && !scrolled) {
+    const target = main.querySelector('.job.wanted');
+    if (target) { target.scrollIntoView({block: 'start'}); scrolled = true; }
+    else if (!data.jobs.some(j => j.id === wanted)) main.insertAdjacentHTML('afterbegin', `<div class="empty">Job ${esc(wanted)} is not here: it is still running, its record was pruned, or it has nothing to review.</div>`);
+  }
   main.querySelectorAll('[data-text]').forEach(async el => {
     try { el.textContent = await (await fetch(el.dataset.text)).text(); } catch { el.textContent = '(could not read the file)'; }
   });
@@ -195,7 +203,7 @@ document.getElementById('close').onclick = () => document.getElementById('box').
 document.getElementById('mark').onclick = () => { mark(key(current), !seen.has(key(current))); document.getElementById('box').close(); };
 document.getElementById('hide').onchange = ev => { safeSet('evidence.hide', ev.target.checked ? '1' : '0'); render(); };
 async function load() {
-  try { data = await (await fetch('/api/evidence', {cache: 'no-store'})).json(); render(); }
+  try { data = await (await fetch('/api/evidence' + (wanted ? '?job=' + encodeURIComponent(wanted) : ''), {cache: 'no-store'})).json(); render(); }
   catch { document.getElementById('main').innerHTML = '<div class="empty">The feed server is not answering.</div>'; }
 }
 load();

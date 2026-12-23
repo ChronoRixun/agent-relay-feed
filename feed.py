@@ -806,9 +806,11 @@ def _evidence_items(job, entries, started):
     return items
 
 
-def evidence(hours):
-    """Every evidence file cited by recently finished jobs, with what can be read off the file itself."""
+def evidence(hours, job=None):
+    """Every evidence file cited by recently finished jobs, with what can be read off the file itself. `job` (a
+    relay job id, from a link such as a plan card's) is listed too, however long ago it finished."""
     now, jobs, reviewed = time.time(), [], D.load_reviewed()
+    wanted = job if isinstance(job, str) and re.fullmatch(r'[\w.-]+', job) and (D.JOBS_ROOT / job).is_dir() else None
 
     def add(job, name, label, state, checked, data, entries, finished, started, errors):
         flags = checked.get('flags') or 0
@@ -823,13 +825,16 @@ def evidence(hours):
                          reviewed=job in reviewed, items=_evidence_items(job, entries, started)))
 
     if D.JOBS_ROOT.is_dir():
-        for jd in sorted((p for p in D.JOBS_ROOT.iterdir() if p.is_dir()), reverse=True)[:120]:
+        folders = sorted((p for p in D.JOBS_ROOT.iterdir() if p.is_dir()), reverse=True)[:120]
+        if wanted and D.JOBS_ROOT / wanted not in folders:
+            folders.append(D.JOBS_ROOT / wanted)
+        for jd in folders:
             st = D.load_json(jd / 'status.json', {}) or {}
-            if st.get('state') not in D.TERMINAL or st.get('resumed_by'):
+            if st.get('state') not in D.TERMINAL or (st.get('resumed_by') and jd.name != wanted):
                 continue        # still going, or superseded by its automatic resume
             meta = D.load_json(jd / 'meta.json', {}) or {}
             finished = st.get('finished') or meta.get('created') or now
-            if now - finished > hours * 3600:
+            if now - finished > hours * 3600 and jd.name != wanted:
                 continue
             checked, data, entries = _job_evidence(jd)
             add(jd.name, task_name(meta, jd.name), meta.get('label'), st.get('state'), checked, data, entries,
@@ -953,7 +958,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.split('?')[0] in ('/evidence', '/evidence.html'):
             self._send(200, EVIDENCE_PAGE.read_text(encoding='utf-8'), 'text/html; charset=utf-8')
         elif self.path.split('?')[0] == '/api/evidence':
-            self._send(200, json.dumps(evidence(self.hours)), 'application/json')
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            self._send(200, json.dumps(evidence(self.hours, query.get('job', [None])[0])), 'application/json')
         elif self.path.split('?')[0] == '/api/evidence/file':
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             try:

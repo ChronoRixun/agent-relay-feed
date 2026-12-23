@@ -363,6 +363,19 @@ def unlink(root, ref, by, why="", now=None):
         return dict(card), job
 
 
+def follow(root, old_job, new_job, by, now=None):
+    """The card that follows old_job now follows new_job, a follow-up that continues it (`run --resume`, or the
+    automatic resume after a connection error). Returns the card, or None when no started card follows old_job."""
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        for card in data["cards"]:
+            if card.get("state") == "started" and card.get("job") == old_job:
+                card.update(job=new_job, updated=now)
+                _log(data, card, by, f"follows {new_job}, which continues {old_job}", now)
+                return dict(card)
+    return None
+
+
 def check_startable(root, ref):
     """The card `run --card` would start; ValueError if it cannot."""
     card = find(load(root), ref)

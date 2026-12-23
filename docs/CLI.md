@@ -285,7 +285,9 @@ shared resources it needs, notes on what was planned, designed or discussed, and
 A **session card** (`--session "<name>"`) is work a session does itself rather than a relay job, such as a feature a
 Claude Code session is building: it keeps its place in the order so everything planned is in one list, but it is never
 offered, and its session moves it on with `plan start` and `plan done`. A card started with `run --card` follows its
-job instead, and is done when the job is.
+job instead, and is done when the job is. A follow-up of that job (`run --resume`, or the automatic resume after a
+connection error) takes the card over, so the card shows the newest result; a follow-up without `--name` keeps the
+name of the job it continues.
 
 A card is named by its id (`c-...`), which `plan` lists. Its number is only its place at that moment: it changes when
 another card starts, finishes or is moved, so a command that changes a card or starts a job from it refuses a number and

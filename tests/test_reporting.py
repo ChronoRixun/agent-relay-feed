@@ -109,6 +109,7 @@ class JobTempTests(unittest.TestCase):
             cmd = D.build_codex_cmd(meta, jd)
         roots = next(c for c in cmd if c.startswith('sandbox_workspace_write.writable_roots='))
         self.assertIn(json.dumps(str(jd / 'tmp')), roots)
+        self.assertIn('agents.enabled=false', cmd)          # no subagents, and no list of every Codex agent
         prompt = D.build_prompt(None, dict(meta, cwd='/work'), 'Do the task.', [])
         self.assertIn(f'TEMP and TMP point to {self.td / "jobs" / "job-c" / "tmp"}', prompt)
         read_only = D.build_prompt(None, dict(meta, cwd='/work', mode='read'), 'Do the task.', [])

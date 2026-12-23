@@ -285,6 +285,39 @@ class RunCardTests(Base):
                 D.cmd_run(SimpleNamespace(**dict(args, card=card["id"])))
 
 
+class FollowUpTests(Base):
+    def test_a_follow_up_takes_over_the_card_and_keeps_the_name(self):
+        card = P.add(self.td, "Minimize while a game runs", "supervisor")
+        (self.td / "brief.md").write_text("Do it.", encoding="utf-8")
+        args = dict(profile="nous-deepseek-flash", prompt_file=str(self.td / "brief.md"), cwd=str(self.td), name=None,
+                    mode="write", preamble=[], effort=None, add_dir=[], agy_mode=None, resume=None, after=None,
+                    after_ok=False, wait=0, max_minutes=5, approved=None, max_usd=None, mcp=None,
+                    ignore_quiet=False, owner=None, card=card["id"])
+        from types import SimpleNamespace
+        out = io.StringIO()
+        with patch.multiple(D, spawn_runner=lambda jd, meta: None, wait_for=lambda jd, wait: None), \
+                patch.object(D.nous, "read_key", lambda cfg: "k"), contextlib.redirect_stdout(out):
+            D.cmd_run(SimpleNamespace(**args))
+            first = sorted((self.td / "jobs").iterdir())[-1]
+            (first / "status.json").write_text(json.dumps(dict(state="done", session_id="s", finished=1, verdict="partial")),
+                                               encoding="utf-8")
+            time.sleep(1.1)
+            D.cmd_run(SimpleNamespace(**dict(args, card=None, resume=first.name)))
+            second = sorted((self.td / "jobs").iterdir())[-1]
+        meta = json.loads((second / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual((meta["name"], meta["card"]), ("Minimize while a game runs", card["id"]))
+        self.assertEqual(P.find(P.load(self.td), card["id"])["job"], second.name)
+        self.assertIn("(follows this follow-up)", out.getvalue())
+        self.assertEqual(P.load(self.td)["log"][-1]["what"], f"follows {second.name}, which continues {first.name}")
+        self.assertIsNone(D.carry_card("no-such-job", "x", "s"))      # a job no card follows: nothing changes
+
+    def test_the_automatic_resume_carries_the_card(self):
+        card = P.add(self.td, "Long port", "supervisor")
+        P.started(self.td, card["id"], "old-job", "s")
+        self.assertEqual(P.follow(self.td, "old-job", "new-job", "auto-resume")["job"], "new-job")
+        self.assertIsNone(P.follow(self.td, "old-job", "newer-job", "auto-resume"))    # it already moved on
+
+
 class PageTests(Base):
     def setUp(self):
         super().setUp()
