@@ -267,6 +267,7 @@ function render() {
   const cols = {planned: [], running: [], look: [], done: []};
   for (const c of snap.cards) (cols[c.column] || cols.done).push(c);
   cols.planned.sort((a, b) => a.place - b.place);
+  for (const name of ['look', 'done']) cols[name].sort((a, b) => (b.ended || 0) - (a.ended || 0));   // newest first
   for (const [name, list] of Object.entries(cols)) {
     const box = document.querySelector('#col-' + name + ' .list');
     box.replaceChildren(...list.map((c, i) => name === 'planned' ? planned(c, i, list) : startedCard(c)));

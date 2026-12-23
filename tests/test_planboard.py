@@ -361,6 +361,9 @@ class PageTests(Base):
                                 "Pruned one": "done", "Waiting one": "planned", "Session one": "running",
                                 "Finished one": "done"})
         self.assertEqual(snap["next"], [c for c in snap["cards"] if c["title"] == "Waiting one"][0]["id"])
+        done = sorted((c for c in snap["cards"] if c["column"] == "done"), key=lambda c: -c["ended"])
+        self.assertEqual(done[0]["title"], "Finished one")      # finished last, so shown first
+        self.assertTrue(all(c["ended"] for c in snap["cards"]))
         self.assertTrue(snap["can_edit"])
         self.assertIn("Plan board", self.get("/queue"))
 

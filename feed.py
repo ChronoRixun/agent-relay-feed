@@ -688,7 +688,7 @@ def plan_snapshot(demo=False):
                 card.update(job_state=state, verdict=st.get('verdict'), flags=st.get('flags') or 0,
                             phase=D.phase_info(jd).get('phase'), label=effective_label(meta, meta.get('profile', '?')),
                             elapsed=(st.get('finished') or now) - (st.get('started') or c.get('started') or now),
-                            reviewed=job in reviewed)
+                            reviewed=job in reviewed, ended=st.get('finished'))
                 if state not in D.TERMINAL:
                     card['column'] = 'running'
                 elif job not in reviewed and D.needs_look(state, st.get('verdict'), st.get('flags') or 0):
@@ -698,8 +698,9 @@ def plan_snapshot(demo=False):
             if card['column'] == 'done' and now - (c.get('started') or 0) > DONE_CARD_DAYS * 86400:
                 continue
         cards.append(card)
-    done = sorted((c for c in cards if c['column'] == 'done'),
-                  key=lambda c: -(c.get('done_at') or c.get('started') or 0))[DONE_CARDS:]
+    for card in cards:      # when its work ended: Done and Needs a look list the newest first
+        card['ended'] = card.get('done_at') or card.get('ended') or card.get('updated') or card.get('started') or 0
+    done = sorted((c for c in cards if c['column'] == 'done'), key=lambda c: -c['ended'])[DONE_CARDS:]
     cards = [c for c in cards if c not in done]
     running = sum(1 for jd in D._recent_job_dirs(60) if (D.load_json(jd / 'status.json', {}) or {}).get('state')
                   in ('running', 'starting') and D.effective_status(jd).get('state') not in D.TERMINAL)
