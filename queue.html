@@ -50,6 +50,7 @@ main { padding: 14px 16px 30px; }
 .chip.warn { color: var(--amber); border-color: var(--amber); }
 .chip.bad { color: var(--red); border-color: var(--red); }
 .chip.run { color: var(--blue); border-color: var(--blue); }
+.chip.hidden { display: none; }
 .chip.sess { color: var(--violet); border-color: var(--violet); }
 .st { font-size: 12.5px; margin-top: 3px; overflow-wrap: anywhere; }
 .st::before { content: "● "; color: var(--violet); }
@@ -103,7 +104,7 @@ function safeGet(k) { try { return localStorage.getItem(k); } catch { return nul
 function safeSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
 function ago(t) { const s = Math.max(0, Math.round(snap.now - t)); return s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; }
 function dur(s) { s = Math.round(s || 0); return s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm'; }
-function chip(text, cls) { return el('span', 'chip' + (cls ? ' ' + cls : ''), text); }
+function chip(text, cls) { return el('span', 'chip' + (cls ? ' ' + cls : '') + (text ? '' : ' hidden'), text); }
 
 async function post(body) {
   let pin = safeGet('feed.pin') || prompt('PIN for changing the plan from this page');
@@ -234,8 +235,10 @@ function startedCard(c) {
   if (c.label) card.append(el('div', 'm', c.label + ' · ' + dur(c.elapsed)));
   const chips = el('div', 'chips');
   if (c.session) chips.append(chip(c.session, 'sess'));
-  if (c.state === 'working') chips.append(chip('working since ' + ago(c.started), 'run'));
-  if (c.no_news) chips.append(chip('no news for ' + dur(c.no_news), 'warn'));
+  if (c.state === 'working') {
+    chips.append(chip('working since ' + ago(c.started), 'run'));
+    if (c.no_news) chips.append(chip('no news for ' + dur(c.no_news), 'warn'));
+  }
   else if (c.state === 'done') { chips.append(chip('done ' + ago(c.done_at), 'next')); if (c.done_note) card.append(el('div', 'm', c.done_note)); }
   else if (c.job_state === 'pruned') chips.append(chip('job record pruned'));
   else if (c.column === 'running') chips.append(chip(c.phase ? 'stage: ' + c.phase : c.job_state, 'run'));
