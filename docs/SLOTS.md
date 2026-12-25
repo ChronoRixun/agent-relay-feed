@@ -37,7 +37,8 @@ before such work and `release` afterwards. `lease` waits for a free slot and pri
 such as the folder to use) or `NOT YET` with the reason. Slots a job still holds are freed when it ends, and a holder
 that died loses its slots. Anything outside a relay job, such as a Claude Code subagent, takes part with
 `lease --as <name> <resource>`; those slots expire after three hours unless leased again (or `--hours N`, up to 24). A task that needs several
-slots of one resource at once (a host and a guest copy) asks with `lease --count 2`: it gets all of them or none. A
+slots of one resource at once (a host and a guest copy) asks with `lease --count 2`: it gets all of them or none.
+`--card <id>` names the plan card the work is for, which then shows that it runs ([CLI](CLI.md#the-plan-board-plan)). A
 `bg` job takes its slots with `--lease <name>` or `--lease <name>:2` ([CLI](CLI.md#long-commands-bg)).
 
 ```sh

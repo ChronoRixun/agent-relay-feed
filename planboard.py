@@ -31,7 +31,7 @@ CARD_ID = re.compile(r"c-\d{8}-\d{6}-[0-9a-f]{4}")
 NAME = re.compile(r"[\w.-]{1,64}")
 TITLE_CHARS, NOTES_CHARS, TEXT_CHARS, LINK_CHARS, MAX_LINKS, MAX_NEEDS = 120, 8000, 4000, 500, 12, 8
 STATUS_CHARS, SESSION_CHARS = 240, 60
-NO_NEWS_HOURS = 3       # a working card whose status has not changed for this long is shown as having no news
+NO_NEWS_HOURS = 2       # a working card whose status has not changed for this long is shown as having no news
 LOG_KEEP = 500
 EDITABLE = ("title", "brief", "agent", "cwd", "needs", "notes", "links", "owner", "session", "status")
 
@@ -305,14 +305,107 @@ def pause(root, ref, by, status="", now=None):
         return dict(card)
 
 
-def no_news(card, now=None):
-    """Seconds since a working card last had news (it started or its status changed), when that is longer than
-    NO_NEWS_HOURS; else None."""
+def no_news(card, now=None, is_live=None):
+    """Seconds since a working card last had news (it started, its status changed, or a run on a slot started or
+    ended), when that is longer than NO_NEWS_HOURS; else None. A slot held for it right now is news enough.
+    is_live(resource, holder) says whether a slot is still held (None: take the card's word for it)."""
     if card.get("state") != "working":
         return None
+    run = card.get("run")
+    if run and (is_live is None or is_live(run.get("resource"), run.get("holder"))):
+        return None
     now = time.time() if now is None else now
-    since = now - max(card.get("started") or 0, card.get("status_at") or 0)
+    last = card.get("last_run") or run or {}
+    since = now - max(card.get("started") or 0, card.get("status_at") or 0, last.get("since") or 0,
+                      last.get("until") or 0 if card.get("last_run") else 0)
     return since if since > NO_NEWS_HOURS * 3600 else None
+
+
+def _clock(t, now):
+    """"02:27", or "12-23 02:27" for another day."""
+    lt, ln = time.localtime(t), time.localtime(now)
+    return time.strftime("%H:%M" if lt[:3] == ln[:3] else "%m-%d %H:%M", lt)
+
+
+def auto_line(card, now=None, is_live=None):
+    """The card's automatic line, from the slots leased for it (`lease --card`): "running now on the main PC (build)
+    since 02:27" while one is held, else "last run on the main PC (build) 02:27 to 03:25"; None without either."""
+    now = time.time() if now is None else now
+    run = card.get("run")
+    if run and (is_live is None or is_live(run.get("resource"), run.get("holder"))):
+        return f"running now on {run.get('where')} since {_clock(run.get('since') or now, now)}"
+    last = card.get("last_run")
+    if run:                     # no longer held but not yet settled: it ended when its hold ran out, or by now
+        last = dict(run, until=min(now, run.get("until") or now))
+    if last:
+        return f"last run on {last.get('where')} {_clock(last.get('since') or now, now)} to {_clock(last.get('until') or now, now)}"
+    return None
+
+
+def link_run(root, ref, resource, holder, where, until=None, now=None):
+    """A slot was granted for a card's work (`lease ... --card <id>`): the card's automatic line says it is running.
+    The hand-written status is not touched. Asking again for the same slot keeps the start time. Returns the card."""
+    now = time.time() if now is None else now
+    with editing(root) as data:
+        card = find(data, ref)
+        if card.get("state") == "dropped":
+            raise ValueError(f"{card['id']} was dropped")
+        run = card.get("run") or {}
+        same = run.get("holder") == holder and run.get("resource") == resource
+        card["run"] = dict(resource=resource, holder=holder, where=where, since=run["since"] if same else now, until=until)
+        if not same:
+            _log(data, card, "bridge", f"running on {where}", now)
+        return dict(card)
+
+
+def end_runs(root, holder, resource=None, now=None):
+    """The holder gave its slots back (all of them, or those of one resource): the runs they were for become each
+    card's last run. Returns how many cards changed."""
+    now = time.time() if now is None else now
+    if not any((c.get("run") or {}).get("holder") == holder for c in load(root)["cards"]):
+        return 0                # nothing to change: do not rewrite the plan
+    changed = 0
+    with editing(root) as data:
+        for card in data["cards"]:
+            run = card.get("run")
+            if run and run.get("holder") == holder and resource in (None, run.get("resource")):
+                card["last_run"] = dict(run, until=now)
+                card.pop("run")
+                _log(data, card, "bridge", f"run on {run.get('where')} ended", now)
+                changed += 1
+    return changed
+
+
+def settle_runs(root, is_live, now=None):
+    """Runs whose slot is no longer held (a named hold that ran out, a job that ended) become last runs, ending when
+    the hold ran out (or now, when that is not known). Returns how many cards changed."""
+    now = time.time() if now is None else now
+    dead = [c["id"] for c in load(root)["cards"] if c.get("run")
+            and not is_live(c["run"].get("resource"), c["run"].get("holder"))]
+    if not dead:
+        return 0
+    with editing(root) as data:
+        for card in data["cards"]:
+            run = card.get("run")
+            if card["id"] in dead and run:
+                card["last_run"] = dict(run, until=min(now, run.get("until") or now))
+                card.pop("run")
+                _log(data, card, "bridge", f"run on {run.get('where')} ended (the slot was no longer held)", now)
+    return len(dead)
+
+
+def mine(data, session, now=None):
+    """A session's open cards (not done or dropped), the longest untouched first: [(card, seconds untouched)]."""
+    now = time.time() if now is None else now
+    rows = []
+    for card in data["cards"]:
+        if card.get("session") != session or card.get("state") in ("done", "dropped"):
+            continue
+        run, last = card.get("run") or {}, card.get("last_run") or {}
+        touched = max(card.get("status_at") or 0, card.get("started") or 0, card.get("created") or 0,
+                      run.get("since") or 0, last.get("until") or 0)
+        rows.append((card, now - touched))
+    return sorted(rows, key=lambda r: -r[1])
 
 
 def begin(root, ref, by, now=None):

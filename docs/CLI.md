@@ -270,6 +270,7 @@ shared resources it needs, notes on what was planned, designed or discussed, and
 | `plan add "<title>" [--brief F] [--agent A] [--cwd D] [--needs build,game] [--notes T \| --notes-file F] [--link L]... [--owner NAME] [--session S] [--status T] [--at N]` | Add a card at the end, or at place N |
 | `plan edit <card> [same fields] [--title T]` | Change a card |
 | `plan show <card>` | One card with its notes, question and history |
+| `plan mine --session "<name>"` | That session's open cards, the longest untouched first, to bring up to date |
 | `plan move <card> --to N` | Move a waiting card |
 | `plan hold <card> [--undo]` | Keep it from starting; it keeps its place |
 | `plan ask <card> "<question>"` | Ask the owner about it; the card is not offered again until they answer |
@@ -296,8 +297,16 @@ subcommand; default `$DELEGATE_OWNER`) is who the history says made the change. 
 Whenever queued jobs are checked (a job ends, `wait --any`, `run`, a running feed), the bridge looks at the first card
 that is neither held nor a session card: if a relay slot is free, no queued job waits, no quiet window is held and the resources the card needs
 have a free slot, it sends the card's owner (`plan_owner` unless the card names one) a message with the `run` line that
-starts it, at most once every 30 minutes. A session card that has been working for more than 3 hours without a new
-status shows `NO NEWS FOR …` in `plan` and on `board`: pause it, or give it a status, so the board does not say it is
+starts it, at most once every 30 minutes.
+
+**The automatic line.** `lease <resource> --card <id>` says which card the slot is for. While it is held, the card shows
+`running now on the main PC (build) since 02:27`; once it is released, runs out or its job ends, `last run on the main PC (build)
+02:27 to 03:25`. The machine is `machine_name` ([CONFIG](CONFIG.md#jobs)), or a remote slot's `remote`. The line is
+the bridge's own, marked as automatic on the page, and never changes a status someone wrote. A card the lease cannot
+be linked to only gets a note before `GRANTED`; the lease stands.
+
+A session card that has been working for more than 2 hours with no news (no new status, and no slot leased for it
+since) shows `NO NEWS FOR …` in `plan` and on `board`; a slot held for it right now counts as news: pause it, or give it a status, so the board does not say it is
 being worked on when it is not. A card whose question is open is not offered. `board` shows how many cards
 wait, the next one, and any open question.
 

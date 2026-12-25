@@ -54,6 +54,8 @@ main { padding: 14px 16px 30px; }
 .chip.sess { color: var(--violet); border-color: var(--violet); }
 .st { font-size: 12.5px; margin-top: 3px; overflow-wrap: anywhere; }
 .st::before { content: "● "; color: var(--violet); }
+.auto { font-size: 12px; margin-top: 2px; color: var(--muted); font-style: italic; }
+.auto::before { content: "⟳ "; font-style: normal; }
 .ctl input { font: inherit; font-size: 12.5px; flex: 1; min-width: 120px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--panel); color: var(--ink); padding: 2px 6px; }
 .q { margin-top: 6px; background: var(--amber-bg); border: 1px solid var(--amber); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
@@ -151,6 +153,7 @@ function head(c, card, withPlace) {
   t.onclick = () => { open.has(c.id) ? open.delete(c.id) : open.add(c.id); render(); };
   card.append(t);
   if (c.status) card.append(el('div', 'st', c.status));
+  if (c.auto) { const a = el('div', 'auto', c.auto + ' (automatic)'); a.title = 'Set by the bridge from the slot leased for this card'; card.append(a); }
 }
 
 function statusAndDone(c, err) {

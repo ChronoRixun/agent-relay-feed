@@ -554,13 +554,15 @@ def _card_line(data, card):
     bits = [f"session: {card['session']}" if card.get("session") else "", card.get("agent") or "",
             ",".join(card.get("needs") or [])]
     extra = [b for b in bits if b]
-    quiet = planboard.no_news(card)
+    quiet = planboard.no_news(card, is_live=run_live)
     flags = (" [HELD]" if card.get("state") == "held" else "") + (" [QUESTION OPEN]" if card.get("question") else "") \
         + (f" [NO NEWS FOR {fmt_hours(quiet)}]" if quiet else "") \
         + (f" - {card['status']}" if card.get("status") else "")
     job = f" -> {card['job']} ({effective_status(JOBS_ROOT / card['job']).get('state', '?') if (JOBS_ROOT / card['job']).is_dir() else 'record pruned'})" \
         if card.get("job") else ""
-    return f"{where:>8}  {card['id']}  {card['title']}" + (f"  ({'; '.join(extra)})" if extra else "") + flags + job
+    auto = planboard.auto_line(card, is_live=run_live)
+    return (f"{where:>8}  {card['id']}  {card['title']}" + (f"  ({'; '.join(extra)})" if extra else "") + flags + job
+            + (f"  [{auto}]" if auto else ""))
 
 
 def cmd_plan(args):
@@ -589,6 +591,17 @@ def cmd_plan(args):
                 out("STARTED OR DONE:")
                 for card in reversed(recent):
                     out(_card_line(data, card))
+            return
+        if action == "mine":
+            rows = planboard.mine(planboard.load(root), args.session)
+            out(f"{args.session}: {len(rows)} open card{'s' if len(rows) != 1 else ''}, the longest untouched first"
+                + ("" if rows else " (cards are this session's when added with --session)"))
+            for card, quiet_s in rows:
+                auto = planboard.auto_line(card, is_live=run_live)
+                out(f"  {fmt_hours(quiet_s):>7} ago  {card['id']}  {card.get('state'):8} {card['title']}"
+                    + (f" - {card['status']}" if card.get("status") else "") + (f"  [{auto}]" if auto else ""))
+            if rows:
+                out(f"Update each with: plan --by <you> status <id> \"<where it stands>\" (or pause / done)")
             return
         if action == "show":
             data = planboard.load(root)
@@ -2455,6 +2468,7 @@ def start_ready():
     process. Returns the ids it started."""
     started = _start_queued()
     try:
+        planboard.settle_runs(DELEGATE_ROOT, run_live)       # runs whose slot ran out or whose job ended
         offer_next_card()
     except (OSError, ValueError):
         pass
@@ -3044,10 +3058,42 @@ def settle_slots():
     return lines
 
 
+def run_live(resource, holder):
+    """Whether the slot a plan card's run was leased with is still held."""
+    if resource == leases.QUIET:
+        return leases.quiet_held(DELEGATE_ROOT, holder, job_running) is not None
+    return bool(leases.holding(DELEGATE_ROOT, resource, holder, job_running))
+
+
+def run_place(resource):
+    """Where a slot's work runs, for a card's automatic line: "the main PC (build)", "the build PC (second-pc)", "the main PC (quiet window)"."""
+    if resource == leases.QUIET:
+        return f"{CONFIG['machine_name']} (quiet window)"
+    spec = CONFIG["resources"].get(resource) or {}
+    return f"{spec.get('remote') or CONFIG['machine_name']} ({resource})"
+
+
+def link_card_run(args, resource, holder, until):
+    """`lease ... --card <id>`: the card's automatic line says the work runs now. A card that cannot be linked only
+    gets a note (printed before GRANTED, which scripts read as the last line); the lease stands."""
+    ref = getattr(args, "card", None)
+    if not ref:
+        return
+    try:
+        planboard.link_run(DELEGATE_ROOT, ref, resource, holder, run_place(resource), until=until)
+    except (ValueError, OSError) as e:
+        out(f"NOTE: the slot is yours, but plan card {ref} was not marked as running: {e}")
+
+
 def free_slots(holder, resource=None):
     """Give slots back, then put shared state back if that was the last holder.
     Returns (resources freed, lines about any restore)."""
     freed = leases.release(DELEGATE_ROOT, holder, resource)
+    if freed:
+        try:
+            planboard.end_runs(DELEGATE_ROOT, holder, resource)
+        except (OSError, ValueError):
+            pass
     return freed, settle_slots()
 
 
@@ -3150,6 +3196,7 @@ def cmd_lease(args):
             note = partial_hold_note(resource, len(got["slots"]), is_job)
             if note:            # before GRANTED: scripts read the last line (`lease ... | tail -1`)
                 out(note)
+            link_card_run(args, resource, holder, None if is_job else time.time() + (ttl or leases.DEFAULT_TTL_S))
             until = "" if is_job else (f" It is held until {time.strftime('%H:%M', time.localtime(time.time() + (ttl or leases.DEFAULT_TTL_S)))}"
                                        " unless released or leased again" + ("" if ttl else " (--hours N for longer)") + ".")
             if count == 1:
@@ -3220,6 +3267,7 @@ def lease_quiet(args, holder, is_job, wait_s):
             got = (dict(ok=True, until=q["until"], kinds=q["kinds"]) if q else
                    dict(ok=False, reason=waiting.get(leases.QUIET) or "queued"))
         if got["ok"]:
+            link_card_run(args, leases.QUIET, holder, got["until"])
             left = max(1, round((got["until"] - time.time()) / 60))
             out(f"GRANTED: quiet window until {time.strftime('%H:%M', time.localtime(got['until']))} ({left} min): "
                 f"every slot of {', '.join(got['kinds'])} is yours, and nobody else gets one meanwhile. It ends by "
@@ -3861,7 +3909,7 @@ def cmd_board(args):
     plan = planboard.load(DELEGATE_ROOT)
     waiting_cards = planboard.waiting(plan)
     for card in plan["cards"]:
-        quiet = planboard.no_news(card, now)
+        quiet = planboard.no_news(card, now, run_live)
         if quiet:
             out(f"NO NEWS: {card['title']}" + (f" ({card['session']})" if card.get("session") else "")
                 + f" has been working with no new status for {fmt_hours(quiet)}. If it stopped for now: "
@@ -4532,6 +4580,8 @@ def main():
     le.add_argument("--job")
     le.add_argument("--as", dest="holder", help="holder name when not running inside a job")
     le.add_argument("--wait", type=float)
+    le.add_argument("--card", help="the plan card this work is for (its id): the card shows that it runs now, and "
+                                   "afterwards when it last ran")
     le.add_argument("--hours", type=float, help=f"a named holder (--as): keep the slot this long, up to {MAX_HOLD_HOURS} "
                                                 "(default 3); asking again renews it")
     le.add_argument("--count", type=int, default=1, help="how many slots of the resource (all or none)")
@@ -4627,6 +4677,8 @@ def main():
     p_edit.add_argument("card", help="card id (c-...)")
     p_edit.add_argument("--title")
     card_fields(p_edit)
+    p_mine = pls.add_parser("mine", help="a session's open cards, the longest untouched first, to bring up to date")
+    p_mine.add_argument("--session", required=True, help="the session's name, as its cards give it")
     p_show = pls.add_parser("show", help="one card with its notes and history")
     p_show.add_argument("card", help="card id, or its number now (#2)")
     p_move = pls.add_parser("move", help="move a waiting card to another place")

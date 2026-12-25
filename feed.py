@@ -670,9 +670,10 @@ def plan_snapshot(demo=False):
         card = {k: c.get(k) for k in CARD_FIELDS}
         card['place'] = planboard.place(data, c)
         card['column'] = 'planned'
+        card['auto'] = planboard.auto_line(c, now, D.run_live)      # read only: runs are settled by the bridge
         if c.get('state') == 'working':
             card['column'] = 'running'
-            card['no_news'] = planboard.no_news(c, now)
+            card['no_news'] = planboard.no_news(c, now, D.run_live)
         elif c.get('state') == 'done':
             card['column'] = 'done'
             if now - (c.get('done_at') or 0) > DONE_CARD_DAYS * 86400:

@@ -117,7 +117,8 @@ result block (`python delegate.py result-format` prints the format to put in its
 `/queue` shows the plan board ([CLI](CLI.md#the-plan-board-plan)): planned work in the order it should start, then
 the cards that started, in the column their job is in (*Running*, *Needs a look* until it is reviewed, *Done*; its link
 opens that job on the Review page, however long ago it finished). Click a
-card for its notes, brief, links and history. A card's status line shows under its title, and a session card names
+card for its notes, brief, links and history. A card's status line shows under its title, with the bridge's own
+line below it in grey when a slot was leased for the card (`running now on the main PC since 02:27`, marked automatic), and a session card names
 the session doing the work; it moves to *Running* when that session starts on it and to *Done* when it is finished. The
 next card for a relay job is marked with the session that will be told to start it, and a question that session asked
 about a card shows on it in yellow. With `feed_pin` set you can drag cards into order (or use the arrows and **Make

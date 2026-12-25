@@ -162,6 +162,100 @@ class PauseTests(Base):
         self.assertNotIn("NO NEWS", self.cli("plan"))
 
 
+class AutoLineTests(Base):
+    def setUp(self):
+        super().setUp()
+        p = patch.dict(D.CONFIG, machine_name="the main PC", resources={"build": {"slots": 1},
+                                                                     "second-pc": {"slots": 1, "remote": "the build PC"}})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def lease(self, *argv):
+        buf = io.StringIO()
+        with patch.object(sys, "argv", ["delegate.py", "lease", *argv]), contextlib.redirect_stdout(buf):
+            try:
+                D.main()
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, buf.getvalue()
+
+    def test_a_card_shows_its_run_while_the_slot_is_held_and_its_last_run_after(self):
+        card = P.add(self.td, "Port the fix", "supervisor", session="Release 2", status="written by hand")
+        code, text = self.lease("--as", "port-run", "build", "--wait", "0", "--card", card["id"])
+        self.assertEqual(code, 0)
+        self.assertTrue(text.strip().splitlines()[-1].startswith("GRANTED"))       # still the last line
+        line = P.auto_line(P.find(P.load(self.td), card["id"]), is_live=D.run_live)
+        self.assertRegex(line, r"^running now on the main PC \(build\) since \d\d:\d\d$")
+        self.lease("--as", "port-run", "build", "--wait", "0", "--card", card["id"])  # asking again keeps the start
+        self.assertEqual(sum(1 for e in P.load(self.td)["log"] if e["what"].startswith("running on")), 1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            D.cmd_release(D.argparse.Namespace(job=None, holder="port-run", resource="build"))
+        card = P.find(P.load(self.td), card["id"])
+        self.assertRegex(P.auto_line(card, is_live=D.run_live), r"^last run on the main PC \(build\) \d\d:\d\d to \d\d:\d\d$")
+        self.assertEqual(card["status"], "written by hand")                        # never touched
+        self.assertNotIn("run", card)
+
+    def test_a_remote_slot_and_a_quiet_window_name_their_place(self):
+        card = P.add(self.td, "Soak", "s")
+        self.lease("--as", "soak", "second-pc", "--wait", "0", "--card", card["id"], "--hours", "6")
+        self.assertIn("running now on the build PC (second-pc)", P.auto_line(P.find(P.load(self.td), card["id"]), is_live=D.run_live))
+        timing = P.add(self.td, "Timing run", "s")
+        with patch.dict(D.CONFIG["resources"]["build"], quiet=True):
+            code, _ = self.lease("--as", "timing", "quiet", "--max-minutes", "30", "--wait", "0", "--card", timing["id"])
+        self.assertEqual(code, 0)
+        self.assertIn("running now on the main PC (quiet window)", P.auto_line(P.find(P.load(self.td), timing["id"]), is_live=D.run_live))
+
+    def test_a_bad_card_never_costs_the_slot(self):
+        code, text = self.lease("--as", "x", "build", "--wait", "0", "--card", "c-20990101-000000-ffff")
+        self.assertEqual(code, 0)
+        lines = text.strip().splitlines()
+        self.assertTrue(lines[-1].startswith("GRANTED"))
+        self.assertIn("NOTE: the slot is yours, but plan card c-20990101-000000-ffff was not marked", text)
+
+    def test_a_hold_that_ran_out_is_settled_when_it_ended(self):
+        card = P.add(self.td, "Long build", "s", session="Release 2")
+        P.begin(self.td, card["id"], "s", now=time.time() - 5 * 3600)
+        self.lease("--as", "long", "build", "--wait", "0", "--card", card["id"])
+        self.assertIsNone(P.no_news(P.find(P.load(self.td), card["id"]), is_live=D.run_live))   # held: news enough
+        state = json.loads((self.td / "leases.json").read_text(encoding="utf-8"))
+        for e in state["build"]:
+            e["t"] -= 4 * 3600                      # it was taken 4 hours ago and ran out an hour ago (3-hour hold)
+        (self.td / "leases.json").write_text(json.dumps(state), encoding="utf-8")
+        with P.editing(self.td) as data:                 # the card recorded that same grant
+            run = P.find(data, card["id"])["run"]
+            run.update(since=run["since"] - 4 * 3600, until=run["until"] - 4 * 3600)
+        self.assertEqual(P.settle_runs(self.td, D.run_live), 1)
+        card = P.find(P.load(self.td), card["id"])
+        self.assertAlmostEqual(card["last_run"]["until"], time.time() - 3600, delta=120)
+        self.assertIsNone(P.no_news(card, is_live=D.run_live))      # the run ended an hour ago: news within 2 hours
+        self.assertEqual(P.settle_runs(self.td, D.run_live), 0)       # nothing more to do, nothing rewritten
+
+    def test_no_news_after_two_hours_and_the_page_reads_without_writing(self):
+        card = P.add(self.td, "Quiet one", "s", session="Release 2")
+        P.begin(self.td, card["id"], "s", now=time.time() - 2.5 * 3600)
+        self.assertIsNotNone(P.no_news(P.find(P.load(self.td), card["id"])))
+        self.lease("--as", "q", "build", "--wait", "0", "--card", card["id"])
+        before = (self.td / "plan.json").stat().st_mtime_ns
+        snap = F.plan_snapshot()
+        shown = [c for c in snap["cards"] if c["id"] == card["id"]][0]
+        self.assertTrue(shown["auto"].startswith("running now on the main PC (build)"))
+        self.assertIsNone(shown["no_news"])
+        self.assertEqual((self.td / "plan.json").stat().st_mtime_ns, before)
+
+    def test_plan_mine_lists_a_sessions_open_cards_longest_untouched_first(self):
+        old = P.add(self.td, "Old one", "s", session="Release 2", now=time.time() - 9 * 3600)
+        P.add(self.td, "New one", "s", session="Release 2")
+        P.add(self.td, "Someone else's", "s", session="Other")
+        P.finish(self.td, P.add(self.td, "Finished", "s", session="Release 2")["id"], "s")
+        out = self.cli("plan", "mine", "--session", "Release 2")
+        self.assertIn("Release 2: 2 open cards", out)
+        self.assertLess(out.index("Old one"), out.index("New one"))
+        self.assertNotIn("Someone else", out)
+        self.assertNotIn("Finished", out)
+        self.assertIn(old["id"], out)
+
+
 class NumberTests(Base):
     def test_a_command_that_changes_a_card_refuses_its_number(self):
         P.add(self.td, "First", "s")
