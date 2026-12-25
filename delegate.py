@@ -3163,6 +3163,11 @@ def cmd_lease(args):
             "without a slot; say so in your report.")
         return
     wait_s = CONFIG["ask_wait_seconds"] if args.wait is None else args.wait
+    if getattr(args, "to_back", False):
+        try:                    # give up the place held so far: the refusal below starts a new one, at the end
+            leases.withdraw(DELEGATE_ROOT, holder, resource, quiet=resource == leases.QUIET)
+        except OSError:
+            pass
     if resource == leases.QUIET:
         return lease_quiet(args, holder, is_job, wait_s)
     remote = (CONFIG["resources"].get(resource) or {}).get("remote")
@@ -3290,7 +3295,14 @@ def cmd_release(args):
         return
     try:
         freed, restored = free_slots(holder, args.resource)
-        out(f"RELEASED: {', '.join(freed)}" if freed else "Nothing to release.")
+        # release quiet already takes back a quiet-window request; anything else also leaves the queue
+        waited = [] if args.resource == leases.QUIET else leases.withdraw(DELEGATE_ROOT, holder, args.resource)
+        if freed:
+            out(f"RELEASED: {', '.join(freed)}")
+        if waited:
+            out(f"WITHDRAWN: no longer waiting for {', '.join(waited)}; asking again starts at the end of the queue.")
+        if not freed and not waited:
+            out("Nothing to release.")
         for line in restored:
             out(line)
         if freed and args.resource == leases.QUIET:
@@ -4580,6 +4592,8 @@ def main():
     le.add_argument("--job")
     le.add_argument("--as", dest="holder", help="holder name when not running inside a job")
     le.add_argument("--wait", type=float)
+    le.add_argument("--to-back", action="store_true", dest="to_back",
+                    help="give up your place in the queue for it and ask again at the end (let others go first)")
     le.add_argument("--card", help="the plan card this work is for (its id): the card shows that it runs now, and "
                                    "afterwards when it last ran")
     le.add_argument("--hours", type=float, help=f"a named holder (--as): keep the slot this long, up to {MAX_HOLD_HOURS} "

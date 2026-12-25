@@ -38,7 +38,11 @@ such as the folder to use) or `NOT YET` with the reason. Slots a job still holds
 that died loses its slots. Anything outside a relay job, such as a Claude Code subagent, takes part with
 `lease --as <name> <resource>`; those slots expire after three hours unless leased again (or `--hours N`, up to 24). A task that needs several
 slots of one resource at once (a host and a guest copy) asks with `lease --count 2`: it gets all of them or none.
-`--card <id>` names the plan card the work is for, which then shows that it runs ([CLI](CLI.md#the-plan-board-plan)). A
+`--card <id>` names the plan card the work is for, which then shows that it runs ([CLI](CLI.md#the-plan-board-plan)).
+A holder told `NOT YET` waits in a queue: asking again keeps its place, and the place lapses 15 minutes after its last
+ask. To let others go first, `release --as <name> <resource>` takes the place back (`WITHDRAWN: ...`), and
+`lease ... --to-back` gives it up and asks again at the end of the queue; both work for a quiet-window request too
+(`release quiet` takes back one not yet granted). A
 `bg` job takes its slots with `--lease <name>` or `--lease <name>:2` ([CLI](CLI.md#long-commands-bg)).
 
 ```sh

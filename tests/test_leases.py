@@ -165,6 +165,47 @@ class LeaseCommandTests(unittest.TestCase):
         self.assertEqual(code, D.LEASE_REFUSED)
         self.assertIn('too long to wait', text)
 
+    def queue(self, resource):
+        return [w['holder'] for w in [r for r in D.slots_data()['resources'] if r['name'] == resource][0]['waiting']]
+
+    def release(self, holder, resource=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            D.cmd_release(SimpleNamespace(job=None, holder=holder, resource=resource))
+        return out.getvalue()
+
+    def test_a_waiting_holder_can_leave_the_queue_or_go_to_the_back(self):
+        self.command('--as', 'one', 'build', '--wait', '0')
+        self.command('--as', 'two', 'build', '--wait', '0')
+        self.command('--as', 'three', 'build', '--wait', '0')
+        self.assertEqual(self.queue('build'), ['two', 'three'])
+        text = self.release('two', 'build')                      # changed its mind: let the others go first
+        self.assertIn('WITHDRAWN: no longer waiting for build', text)
+        self.assertNotIn('Nothing to release', text)
+        self.assertEqual(self.queue('build'), ['three'])
+        self.command('--as', 'two', 'build', '--wait', '0')        # asking again starts at the end
+        self.assertEqual(self.queue('build'), ['three', 'two'])
+        self.command('--as', 'three', 'build', '--wait', '0')      # asking again normally keeps the place
+        self.assertEqual(self.queue('build'), ['three', 'two'])
+        code, text = self.command('--as', 'three', 'build', '--wait', '0', '--to-back')
+        self.assertEqual(code, D.LEASE_REFUSED)
+        self.assertEqual(self.queue('build'), ['two', 'three'])
+        self.assertIn('RELEASED: build', self.release('one'))     # a holder releasing everything leaves no wait behind
+        self.assertIn('Nothing to release.', self.release('nobody'))
+
+    def test_a_quiet_window_request_can_go_to_the_back(self):
+        quiet = lambda who, *more: self.command('--as', who, 'quiet', '--max-minutes', '30', '--kinds', 'build',
+                                                '--wait', '0', *more)
+        self.assertEqual(quiet('timing')[0], 0)
+        quiet('second')
+        quiet('third')
+        order = lambda: [q['holder'] for q in D.quiet_rows() if not q['granted']]
+        self.assertEqual(order(), ['second', 'third'])
+        quiet('second', '--to-back')
+        self.assertEqual(order(), ['third', 'second'])
+        self.command('--as', 'timing', 'quiet', '--max-minutes', '30', '--kinds', 'build', '--wait', '0', '--to-back')
+        self.assertTrue([q for q in D.quiet_rows() if q['holder'] == 'timing'][0]['granted'])   # a granted window stays
+
     def test_a_remote_slot_is_for_named_holders_only(self):
         remote = dict(RESOURCES, **{'build-pc': dict(slots=1, remote='the build PC', rule='a build on the build PC')})
         make_job(self.td, 'job-a')

@@ -127,6 +127,28 @@ def _note_waiting(state, resource, holder, job, is_job_alive, now, ask=None):
     return not fresh
 
 
+def withdraw(root, holder, resource=None, quiet=False):
+    """Take back this holder's place in the queue for one resource, or for all of them: it is no longer waiting,
+    and asking again starts at the end. With quiet, its quiet-window request too, unless that was granted (a granted
+    window is given back with release). Returns the resources it was waiting for."""
+    gone = []
+    with locked(root):
+        state = load(root)
+        for name, found in list((state.get(WAITING) or {}).items()):
+            if (resource is None or name == resource) and isinstance(found, dict) and holder in found:
+                found.pop(holder)
+                gone.append(name)
+        if quiet and resource in (None, QUIET):
+            requests = state.get(QUIET_KEY) if isinstance(state.get(QUIET_KEY), list) else []
+            keep = [q for q in requests if not (isinstance(q, dict) and q.get("holder") == holder and not q.get("granted"))]
+            if len(keep) != len(requests):
+                state[QUIET_KEY] = keep
+                gone.append(QUIET)
+        if gone:
+            _save(root, state)
+    return gone
+
+
 def _stop_waiting(state, resource, holder):
     found = (state.get(WAITING) or {}).get(resource)
     if isinstance(found, dict):
