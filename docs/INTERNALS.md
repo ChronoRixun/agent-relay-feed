@@ -41,8 +41,13 @@ first). Only if both fail does the runner start inside the job, and the report w
 On macOS and Linux the runner starts a new session.
 
 The runner starts the worker in a process group of its own, and stops the whole group on cancel, a time-out, the
-spend cap or its own crash. On Windows a process whose parent has exited drops out of the tree that `taskkill /T`
-stops, so a game a worker started with `nohup ... &` from a shell that then ended would survive. Kimi and Nous workers,
+spend cap or its own crash. On Windows it never stops "the tree" by number (`taskkill /T`): parent numbers are given
+out again, and a program of the owner's whose long-gone parent had a number a job's process got later would be
+stopped with it. The runner ends the worker and only the processes proven to be its own, those that name one of them
+as parent AND started after it, each checked and ended through its own handle (`procinfo.end_family`); any process
+that names one as parent but cannot be proven its own keeps running and is named in the job's report. A process
+whose parent has exited drops out of that tree, so a game a worker started with `nohup ... &` from a shell that then
+ended would survive. Kimi and Nous workers,
 which have no sandbox, therefore run in a Windows job object of their own (`workerjob.py`): the runner starts the worker
 suspended, puts it in the job and only then lets it run, and every process it starts stays in the job. Stopping the
 worker ends the job, and so does the end of the job: whatever the worker left running is stopped, and the activity log

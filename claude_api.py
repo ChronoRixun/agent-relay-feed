@@ -207,7 +207,7 @@ def run(meta, jd, config, root, status, save_status, kill_tree, cancel_requested
                 return
             stopped_at = time.monotonic()
             kill_tree(proc.pid)
-            # Restricted Windows tokens may make taskkill fail with Access denied,
+            # Restricted Windows tokens may refuse to open the process by number (Access denied),
             # even though Popen retains a handle with permission to stop its child.
             if proc.poll() is None:
                 proc.kill()

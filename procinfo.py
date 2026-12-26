@@ -14,6 +14,7 @@ import os
 
 TH32CS_SNAPPROCESS = 0x00000002
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+PROCESS_TERMINATE = 0x0001
 PROCESS_COMMAND_LINE_INFORMATION = 60            # NtQueryInformationProcess class, Windows 8.1 and later
 STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
@@ -52,6 +53,8 @@ if os.name == "nt":
             k32.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(ctypes.c_ulonglong),) * 4
             k32.CloseHandle.restype = wintypes.BOOL
             k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+            k32.TerminateProcess.restype = wintypes.BOOL
+            k32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
             ntdll.NtQueryInformationProcess.restype = ctypes.c_ulong
             ntdll.NtQueryInformationProcess.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
                                                         ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong))
@@ -193,3 +196,103 @@ def free_vram_gib(timeout=10):
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     return min(values) / 1024 if values else None          # nvidia-smi reports MiB
+
+
+def _created(k32, handle):
+    """A process's creation time (FILETIME, 100 ns units) through an open handle, or None."""
+    times = [ctypes.c_ulonglong() for _ in range(4)]
+    return times[0].value if k32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)) else None
+
+
+def snapshot():
+    """{pid: (parent pid, creation time or None, name)} for every running process; None when it cannot be read.
+    The parent pid is only what Windows recorded at start: that process may have ended long ago, and its number may
+    since belong to another process. A creation time tells them apart: a child is never older than its parent."""
+    if os.name != "nt":
+        return None
+    try:
+        k32, _ntdll = _load()
+        snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snap or snap == INVALID_HANDLE_VALUE:
+            return None
+        found = {}
+        try:
+            entry = _ProcessEntry()
+            entry.dwSize = ctypes.sizeof(_ProcessEntry)
+            more = k32.Process32FirstW(snap, ctypes.byref(entry))
+            while more:
+                pid, created = entry.th32ProcessID, None
+                handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid) if pid else None
+                if handle:
+                    try:
+                        created = _created(k32, handle)
+                    finally:
+                        k32.CloseHandle(handle)
+                found[pid] = (entry.th32ParentProcessID, created, entry.szExeFile)
+                more = k32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            k32.CloseHandle(snap)
+        return found
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def family(processes, root):
+    """(members, strangers) of root's process tree in a snapshot: members are root and, level by level, the
+    processes that name a member as parent AND started after it; strangers name a member as parent but are older
+    than it, so their real parent ended and the number was given out again. `taskkill /T` takes those too: it once
+    closed the owner's browser, whose long-gone parent had the number a job's process had later. Members come parent
+    first; a process with no readable creation time is never a member below the root."""
+    if root not in processes:
+        return [], []
+    members, strangers, level = [root], [], [root]
+    while level:
+        nxt = []
+        for parent in level:
+            born = processes[parent][1]
+            for pid, (ppid, created, _name) in processes.items():
+                if ppid != parent or pid == parent or pid in members:
+                    continue
+                if born is not None and created is not None and created >= born:
+                    members.append(pid)
+                    nxt.append(pid)
+                elif pid not in strangers:
+                    strangers.append(pid)
+        level = nxt
+    return members, strangers
+
+
+def end_family(root, root_created=None):
+    """End root and the processes proven to be its own (see family), each through a handle that is first checked
+    to be the very process the snapshot saw (same creation time), so a number given out again is never ended.
+    root_created (FILETIME) is the creation time the caller knows root by; when it differs, nothing is ended.
+    Returns dict(ended=[(pid, name)], spared=[(pid, name)], failed=[(pid, name)]), or None when Windows cannot
+    be asked (the caller falls back to its old way)."""
+    processes = snapshot()
+    if processes is None:
+        return None
+    result = dict(ended=[], spared=[], failed=[])
+    if root not in processes:
+        return result
+    if root_created is not None and processes[root][1] != root_created:
+        result["spared"].append((root, processes[root][2]))
+        return result
+    members, strangers = family(processes, root)
+    result["spared"] = [(pid, processes[pid][2]) for pid in strangers]
+    k32, _ntdll = _load()
+    for pid in members:             # parent first, so nothing new is started meanwhile
+        _ppid, created, name = processes[pid]
+        handle = k32.OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            result["failed"].append((pid, name))
+            continue
+        try:
+            if created is None or _created(k32, handle) != created:
+                result["spared"].append((pid, name))        # gone, and its number given out again
+            elif k32.TerminateProcess(handle, 1):
+                result["ended"].append((pid, name))
+            else:
+                result["failed"].append((pid, name))
+        finally:
+            k32.CloseHandle(handle)
+    return result

@@ -796,12 +796,27 @@ def runner_alive(st):
     return born is None or started is None or born <= started + 5
 
 
-def kill_tree(pid):
+def kill_tree(pid, notes=None):
+    """End a process and the processes proven to be its own: on Windows, those that name it (or one of them) as
+    parent AND started after it, each checked and ended through its own handle (procinfo.end_family). Never by
+    `taskkill /T`, which follows parent numbers only: Windows gives them out again, and once it closed the owner's
+    browser, whose long-gone parent had the number a job's process had later. Processes that name one of them as
+    parent but cannot be proven its own keep running, and `notes` (a job's report lines) names them."""
     if not pid:
         return
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import procinfo
+        result = procinfo.end_family(int(pid))
+        if result is None:      # Windows could not be asked: end only the process itself, never by its tree
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        if notes is not None:
+            if result["spared"]:
+                notes.append("left running, not proven to be this job's own: "
+                             + ", ".join(f"{name} ({p})" for p, name in result["spared"][:8]))
+            if result["failed"]:
+                notes.append("could not be stopped: " + ", ".join(f"{name} ({p})" for p, name in result["failed"][:8]))
+        return result
     else:
         try:
             os.killpg(os.getpgid(int(pid)), 9)
@@ -1637,11 +1652,11 @@ def run_shell(jd, meta, status):
                 pass
             pump()
             if cancel_requested(jd):
-                kill_tree(proc.pid)
+                kill_tree(proc.pid, extra)
                 rc, state = wait_bounded(proc), "cancelled"
                 break
             if time.time() > deadline:
-                kill_tree(proc.pid)
+                kill_tree(proc.pid, extra)
                 rc, state = wait_bounded(proc), "timeout"
                 extra.append(f"stopped at the {meta.get('max_minutes')}-minute limit; raise it with --max-minutes")
                 break
@@ -1748,7 +1763,7 @@ def cmd_runner(args):
             def stop_worker():
                 if worker_job is not None:
                     worker_job.stop()
-                kill_tree(proc.pid)
+                kill_tree(proc.pid, extra)
 
             status["child_pid"] = proc.pid
             save_json(jd / "status.json", status)
@@ -1808,7 +1823,7 @@ def cmd_runner(args):
             try:
                 if worker_job is not None:
                     worker_job.stop()
-                kill_tree(proc.pid)
+                kill_tree(proc.pid, extra)
                 wait_bounded(proc)
                 extra.append("the worker was stopped with its runner")
             except Exception as stop_error:
@@ -3986,12 +4001,14 @@ def cmd_cancel(args):
     if st.get("state") not in TERMINAL:
         started = st.get("started") or 0
         child_born = process_start_time(st.get("child_pid"))
+        notes = []
         if child_born is not None and child_born >= started - 5:   # never kill a process that reused the PID
-            kill_tree(st.get("child_pid"))
+            kill_tree(st.get("child_pid"), notes)
         if runner_alive(st):
-            kill_tree(st.get("runner_pid"))
+            kill_tree(st.get("runner_pid"), notes)
         st.update(state="cancelled", finished=time.time())
         st.setdefault("errors", []).append("runner did not respond to cancel; processes were killed")
+        st["errors"] += notes
         journal(jd, "cancelled")
         save_json(jd / "status.json", st)
     report(jd)
