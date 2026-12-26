@@ -31,7 +31,7 @@ CARD_ID = re.compile(r"c-\d{8}-\d{6}-[0-9a-f]{4}")
 NAME = re.compile(r"[\w.-]{1,64}")
 TITLE_CHARS, NOTES_CHARS, TEXT_CHARS, LINK_CHARS, MAX_LINKS, MAX_NEEDS = 120, 8000, 4000, 500, 12, 8
 STATUS_CHARS, SESSION_CHARS = 240, 60
-NO_NEWS_HOURS = 2       # a working card whose status has not changed for this long is shown as having no news
+NO_NEWS_HOURS = 2       # a working card with no news for this long goes back to waiting by itself
 LOG_KEEP = 500
 EDITABLE = ("title", "brief", "agent", "cwd", "needs", "notes", "links", "owner", "session", "status", "group",
             "for_owner")
@@ -160,12 +160,31 @@ def _fields(card, fields):
         card[key] = value
 
 
+def _owner_time(card, fields, now):
+    """When the waits-for-owner mark was set (kept when it is set again), so an old mark looks old."""
+    if fields.get("for_owner") is None:
+        return
+    if card.get("for_owner"):
+        card.setdefault("for_owner_at", now)
+    else:
+        card.pop("for_owner", None)
+        card.pop("for_owner_at", None)
+
+
+def _owner_news(data, card, by, why, now):
+    """News on a card ends its waits-for-owner mark: whoever still waits says so again (`--waits-owner`)."""
+    if card.pop("for_owner", None):
+        card.pop("for_owner_at", None)
+        _log(data, card, by, f"no longer waits for the owner ({why})", now)
+
+
 def add(root, title, by, at=None, now=None, **fields):
     """Add a card at the end of the waiting cards, or at place `at` (1-based). Returns the card."""
     now = time.time() if now is None else now
     card = dict(id=f"c-{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{secrets.token_hex(2)}",
                 state="planned", created=now, updated=now, added_by=by, needs=[], links=[], notes="")
     _fields(card, dict(fields, title=title))
+    _owner_time(card, fields, now)
     with editing(root) as data:
         data["cards"].append(card)
         if at is not None:
@@ -182,6 +201,7 @@ def edit(root, ref, by, now=None, **fields):
         if not changed:
             raise ValueError("nothing to change")
         _fields(card, fields)
+        _owner_time(card, fields, now)
         card["updated"] = now
         _log(data, card, by, "changed " + ", ".join(changed), now)
         return dict(card)
@@ -288,8 +308,9 @@ def started(root, ref, job, by, now=None):
         return dict(card)
 
 
-def set_status(root, ref, text, by, now=None):
-    """Set (or with empty text, clear) a card's one-line status."""
+def set_status(root, ref, text, by, now=None, for_owner=False):
+    """Set (or with empty text, clear) a card's one-line status. A new status ends the waits-for-owner mark unless
+    for_owner says it still waits (then the mark keeps the time it was first set)."""
     now = time.time() if now is None else now
     text = _one_line(text, STATUS_CHARS)
     with editing(root) as data:
@@ -297,7 +318,15 @@ def set_status(root, ref, text, by, now=None):
         if card.get("state") == "dropped":
             raise ValueError(f"{card['id']} was dropped")
         card.update(status=text or None, status_at=now, updated=now)
+        card.pop("moved_back", None)
         _log(data, card, by, f"status: {text}" if text else "status cleared", now)
+        if for_owner:
+            if not card.get("for_owner"):
+                _log(data, card, by, "waits for the owner", now)
+            card["for_owner"] = True
+            card.setdefault("for_owner_at", now)
+        else:
+            _owner_news(data, card, by, "new status", now)
         return dict(card)
 
 
@@ -409,7 +438,9 @@ def link_run(root, ref, resource, holder, where, until=None, now=None):
             if not found:
                 _log(data, card, "bridge", f"running on {where}", now)
             found.append(dict(resource=resource, holder=holder, where=where, since=now, until=until))
+            _owner_news(data, card, "bridge", f"a slot was taken for it: {where}", now)
         _set_runs(card, found)
+        card.pop("moved_back", None)
         return dict(card)
 
 
@@ -459,6 +490,48 @@ def settle_runs(root, is_live, now=None):
     return changed
 
 
+def settle_cards(root, job_end, is_live=None, now=None):
+    """What the bridge keeps true by itself, so nobody has to remember it:
+    - a started card whose job has ended closes: job_end(job) gives when it ended (0 when unknown, e.g. its record
+      was pruned) once it may close (it ended and needs no look, or was reviewed), else None;
+    - a working card with no news for NO_NEWS_HOURS goes back to waiting, as `plan pause` would, marked moved_back.
+    Returns [(card id, title, what)] for what changed; the plan is rewritten only then."""
+    now = time.time() if now is None else now
+
+    def change(card):
+        if card.get("state") == "started" and card.get("job"):
+            ended = job_end(card["job"])
+            if ended is not None:
+                return "close", ended
+        elif no_news(card, now, is_live):
+            return "back", no_news(card, now, is_live)
+        return None
+
+    if not any(change(c) for c in load(root)["cards"]):
+        return []
+    done = []
+    with editing(root) as data:
+        for card in data["cards"]:
+            found = change(card)
+            if not found:
+                continue
+            kind, value = found
+            if kind == "close":
+                at = min(value or card.get("updated") or now, now)
+                card.update(state="done", done_at=at, updated=now)
+                for key in ("question", "nudged", "for_owner", "for_owner_at"):
+                    card.pop(key, None)
+                what = f"done: its job {card['job']} has ended"
+            else:
+                card.pop("started", None)
+                card.pop("nudged", None)
+                card.update(state="planned", updated=now, moved_back=now)
+                what = f"back in the queue: no news for {value / 3600:.0f} h (plan start brings it back)"
+            _log(data, card, "bridge", what, now)
+            done.append((card["id"], card.get("title"), what))
+    return done
+
+
 def mine(data, session, now=None):
     """A session's open cards (not done or dropped), the longest untouched first: [(card, seconds untouched)]."""
     now = time.time() if now is None else now
@@ -481,24 +554,26 @@ def begin(root, ref, by, now=None):
         before = place(data, card)
         card.update(state="working", started=now, updated=now)
         card.pop("nudged", None)
+        card.pop("moved_back", None)
         _log(data, card, by, f"started from #{before}" + (f" by {card['session']}" if card.get("session") else ""), now)
         return dict(card)
 
 
-def finish(root, ref, by, note="", now=None):
+def finish(root, ref, by, note="", now=None, job_ended=None):
     """A waiting or working card whose work is finished: it shows under Done for a while and stays in the history.
-    A card started as a relay job follows its job instead."""
+    A card started as a relay job follows its job: it closes by itself (settle_cards), or here once its job has
+    ended (job_ended(job) says so), never while the job runs."""
     now = time.time() if now is None else now
     with editing(root) as data:
         card = find(data, ref)
-        if card.get("state") == "started":
-            raise ValueError(f"{card['id']} runs as {card.get('job')}; it is done when its job is (mark the job "
-                             f"reviewed), or if that is not this card's job: plan unlink {card['id']}")
+        if card.get("state") == "started" and not (job_ended and job_ended(card.get("job"))):
+            raise ValueError(f"{card['id']} runs as {card.get('job')}, which has not ended; the card closes by itself "
+                             f"when it has, or if that is not this card's job: plan unlink {card['id']}")
         if card.get("state") in ("done", "dropped"):
             raise ValueError(f"{card['id']} is already {card.get('state')}")
         card.update(state="done", done_at=now, updated=now, done_note=_one_line(note, 300) or None)
-        card.pop("question", None)
-        card.pop("nudged", None)
+        for key in ("question", "nudged", "moved_back", "for_owner", "for_owner_at"):
+            card.pop(key, None)
         _log(data, card, by, "done" + (f": {_one_line(note, 160)}" if note else ""), now)
         return dict(card)
 
@@ -521,13 +596,17 @@ def unlink(root, ref, by, why="", now=None):
 
 def follow(root, old_job, new_job, by, now=None):
     """The card that follows old_job now follows new_job, a follow-up that continues it (`run --resume`, or the
-    automatic resume after a connection error). Returns the card, or None when no started card follows old_job."""
+    automatic resume after a connection error). A card that closed when old_job ended opens again: the work goes on.
+    Returns the card, or None when no started or done card follows old_job."""
     now = time.time() if now is None else now
     with editing(root) as data:
         for card in data["cards"]:
-            if card.get("state") == "started" and card.get("job") == old_job:
-                card.update(job=new_job, updated=now)
-                _log(data, card, by, f"follows {new_job}, which continues {old_job}", now)
+            if card.get("state") in ("started", "done") and card.get("job") == old_job:
+                reopened = card.get("state") == "done"
+                card.update(state="started", job=new_job, updated=now)
+                for key in ("done_at", "done_note"):
+                    card.pop(key, None)
+                _log(data, card, by, f"follows {new_job}, which continues {old_job}" + (" (open again)" if reopened else ""), now)
                 return dict(card)
     return None
 

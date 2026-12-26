@@ -147,7 +147,7 @@ class PauseTests(Base):
             with self.assertRaises(SystemExit):
                 self.cli("plan", "pause", wrong)
 
-    def test_a_card_working_for_hours_without_news_is_pointed_out(self):
+    def test_a_card_working_for_hours_without_news_is_pointed_out_then_moved_back(self):
         card = P.add(self.td, "Long one", "s", session="Release 2")
         P.begin(self.td, card["id"], "s", now=time.time() - 5 * 3600)
         self.assertGreater(P.no_news(P.find(P.load(self.td), card["id"])), 5 * 3600 - 60)
@@ -155,8 +155,10 @@ class PauseTests(Base):
         board = io.StringIO()
         with contextlib.redirect_stdout(board):
             D.cmd_board(D.argparse.Namespace(hours=12, all=False, json=False, wide=False, owner=None))
-        self.assertIn("NO NEWS: Long one (Release 2) has been working with no new status for 5h 00m", board.getvalue())
-        self.assertIn(f"plan pause {card['id']}", board.getvalue())
+        self.assertIn("MOVED BACK: Long one (Release 2) had no news for 2 h and waits again", board.getvalue())
+        self.assertIn(f"plan start {card['id']}", board.getvalue())
+        self.assertEqual(P.find(P.load(self.td), card["id"])["state"], "planned")
+        P.begin(self.td, card["id"], "s")
         P.set_status(self.td, card["id"], "halfway", "s")           # news
         self.assertIsNone(P.no_news(P.find(P.load(self.td), card["id"])))
         self.assertNotIn("NO NEWS", self.cli("plan"))
@@ -330,7 +332,7 @@ class NumberTests(Base):
         jd = self.job("j-1", state="done", finished=time.time(), verdict="pass")
         before = {f.name: f.read_bytes() for f in jd.iterdir()}
         P.started(self.td, wrong["id"], "j-1", "s")
-        for action in ("drop", "done"):         # both say how to get out of a wrong link
+        for action in ("drop",):                # says how to get out of a wrong link (done closes it: its job ended)
             with self.assertRaises(SystemExit) as refused:
                 self.cli("plan", action, wrong["id"])
             self.assertIn(f"plan unlink {wrong['id']}", str(refused.exception))

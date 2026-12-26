@@ -160,7 +160,7 @@ class GroupTests(Base):
         self.cli("plan", "edit", later["id"], "--group", "next", "--waits-owner")
         card = P.find(P.load(self.td), later["id"])
         self.assertEqual((P.group(card), card.get("for_owner")), ("next", True))
-        self.assertIn("[WAITS FOR THE OWNER]", self.cli("plan"))
+        self.assertIn("[WAITS FOR THE OWNER since", self.cli("plan"))
         self.cli("plan", "edit", later["id"], "--not-waiting-owner")
         self.assertIsNone(P.find(P.load(self.td), later["id"]).get("for_owner"))
         with self.assertRaises(SystemExit):

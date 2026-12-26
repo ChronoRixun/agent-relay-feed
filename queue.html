@@ -159,7 +159,7 @@ function head(c, card, withPlace) {
   t.append(document.createTextNode(c.title));
   t.onclick = () => { open.has(c.id) ? open.delete(c.id) : open.add(c.id); render(); };
   card.append(t);
-  if (c.state === 'done') card.append(el('div', 'st', c.done_note || 'done, no result noted'));     // its result, not its last status
+  if (c.state === 'done' && (c.done_note || !c.job || !c.status)) card.append(el('div', 'st', c.done_note || 'done, no result noted'));     // its result, not its last status (a job card that closed itself keeps its last status)
   else if (c.status) {
     const st = el('div', 'st', c.status);
     if (c.status_at) st.append(el('span', 'm', ' · ' + stamp(c.status_at)));
@@ -197,10 +197,11 @@ function planned(c, i, list) {
   head(c, card, true);
   const chips = el('div', 'chips');
   const isNext = snap.next === c.id;
-  if (isNext) chips.append(chip(snap.owner + ' starts this next', 'next'));
+  if (isNext) { const n = chip('first free card for a relay job', 'next'); n.title = 'The first card in the order that a relay job could take when a slot frees; nothing has started'; chips.append(n); }
   if (c.session) chips.append(chip(c.session, 'sess'));
   if (c.state === 'held') chips.append(chip('held'));
-  if (c.for_owner) chips.append(chip('waits for you', 'warn'));
+  if (c.for_owner) chips.append(chip('waits for you' + (c.for_owner_at ? ' since ' + stamp(c.for_owner_at) : ''), 'warn'));
+  if (c.moved_back) { const b = chip('moved back ' + stamp(c.moved_back) + ': no news', 'warn'); b.title = 'It was being worked on, then had no news for hours; the bridge put it back in the order'; chips.append(b); }
   if (c.agent) chips.append(chip(c.agent));
   for (const n of c.needs || []) chips.append(chip('needs ' + n));
   if (c.nudged && isNext) chips.append(chip('offered ' + ago(c.nudged), 'run'));

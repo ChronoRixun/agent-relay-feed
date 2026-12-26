@@ -98,8 +98,10 @@ Work that sessions do themselves goes on the board too, so the owner sees the wh
 `--session "<name>"`. Such a card is never offered; keep its `plan status` current ("needs the owner's go",
 "waiting on the build"), and move it with `plan start` and `plan done --note "<what shipped>"`. When a session stops for the day, or waits on
 something else, `plan pause <id> "<where it stands>"` puts the card back in the queue; `plan edit <id> --group later` (or `ideas`)
-keeps a card out of the offers until it is back in Next, and `--waits-owner` marks one the owner has to decide; `board` points out cards that
-have been working for 2 hours with no news. Sessions that add `--card <id>` to their `lease` commands keep their cards'
+keeps a card out of the offers until it is back in Next, and `--waits-owner` marks one the owner has to decide (a new status
+ends that mark unless it says `--waits-owner` again). A working card with no news for 2 hours goes back to waiting by
+itself, and a card that runs as a job closes when the job has ended and needs no look or was reviewed, so nobody has to
+remember to take a stale card back; `board` mentions a card it moved back. Sessions that add `--card <id>` to their `lease` commands keep their cards'
 automatic line current by themselves, and `plan mine --session "<name>"` lists what a session should bring up to date.
 
 ## 7. Shared resources are leased

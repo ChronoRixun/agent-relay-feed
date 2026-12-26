@@ -569,7 +569,10 @@ def _card_line(data, card):
     extra = [b for b in bits if b]
     quiet = planboard.no_news(card, is_live=run_live)
     flags = (" [HELD]" if card.get("state") == "held" else "") + (" [QUESTION OPEN]" if card.get("question") else "") \
-        + (" [WAITS FOR THE OWNER]" if card.get("for_owner") else "") \
+        + ((f" [WAITS FOR THE OWNER since {planboard._clock(card['for_owner_at'], time.time())}]"
+            if card.get("for_owner_at") else " [WAITS FOR THE OWNER]") if card.get("for_owner") else "") \
+        + (f" [MOVED BACK {planboard._clock(card['moved_back'], time.time())}: NO NEWS]"
+           if card.get("moved_back") and card.get("state") in planboard.WAITING else "") \
         + (f" [NO NEWS FOR {fmt_hours(quiet)}]" if quiet else "") \
         + ((f" - done: {card['done_note']}" if card.get("done_note") else " - done, no result noted")
            if card.get("state") == "done" else f" - {card['status']}" if card.get("status") else "")
@@ -594,19 +597,25 @@ def cmd_plan(args):
             cards = planboard.waiting(data)
             out(f"PLAN: {len(cards)} card{'s' if len(cards) != 1 else ''} waiting"
                 + ("" if cards else " (add one: plan add \"<title>\" --brief <file> --agent <agent>)"))
+            running = [c for c in data["cards"] if card_running(c)]
+            if running:
+                out("RUNNING NOW:")
+                for card in running:
+                    out(_card_line(data, card))
+            cards = [c for c in cards if c not in running]
             groups = [g for g in planboard.GROUPS if any(planboard.group(c) == g for c in cards)]
             for name in groups:
-                if groups != ["next"]:
+                if groups != ["next"] or running:
                     out(f"{name.upper()}:")
                 for card in cards:
                     if planboard.group(card) == name:
                         out(_card_line(data, card))
-            working = [c for c in data["cards"] if c.get("state") == "working"]
+            working = [c for c in data["cards"] if c.get("state") == "working" and c not in running]
             if working:
                 out("WORKING ON (session cards):")
                 for card in working:
                     out(_card_line(data, card))
-            recent = [c for c in data["cards"] if c.get("state") in ("started", "done")][-args.started:]
+            recent = [c for c in data["cards"] if c.get("state") in ("started", "done") and c not in running][-args.started:]
             if recent and args.started:
                 out("STARTED OR DONE:")
                 for card in reversed(recent):
@@ -693,8 +702,9 @@ def cmd_plan(args):
             out(f"UNLINKED: {card['id']}: {card['title']} waits again at #{planboard.place(planboard.load(root), card)}. "
                 f"{job} is untouched" + (" and still runs." if job_running(job) else "."))
         elif action == "status":
-            card = planboard.set_status(root, args.card, " ".join(args.text), by)
-            out(f"STATUS: {card['id']}: {card.get('status') or '(cleared)'}")
+            card = planboard.set_status(root, args.card, " ".join(args.text), by, for_owner=args.waits_owner)
+            out(f"STATUS: {card['id']}: {card.get('status') or '(cleared)'}"
+                + (" [WAITS FOR THE OWNER]" if card.get("for_owner") else ""))
             stale_word_note(card.get("status"))
         elif action == "pause":
             card = planboard.pause(root, args.card, by, " ".join(args.text))
@@ -705,7 +715,7 @@ def cmd_plan(args):
             card = planboard.begin(root, args.card, by)
             out(f"WORKING: {card['id']}: {card['title']} (finish it with: plan done {card['id']})")
         elif action == "done":
-            card = planboard.finish(root, args.card, by, args.note or "")
+            card = planboard.finish(root, args.card, by, args.note or "", job_ended=card_job_ended)
             out(f"DONE: {card['id']}: {card['title']}")
     except ValueError as e:
         sys.exit(f"error: {e}")
@@ -2532,6 +2542,7 @@ def start_ready():
     started = _start_queued()
     try:
         planboard.settle_runs(DELEGATE_ROOT, run_live)       # runs whose slot ran out or whose job ended
+        planboard.settle_cards(DELEGATE_ROOT, card_job_end, run_live)   # job cards close, quiet cards go back
         offer_next_card()
     except (OSError, ValueError):
         pass
@@ -2539,6 +2550,38 @@ def start_ready():
 
 
 PLAN_OFFER_REPEAT_S = 1800      # an offered card that is still next is offered again after this long
+
+
+MOVED_BACK_SHOWN_S = 12 * 3600     # how long the board mentions a card the bridge moved back
+
+
+def card_job_end(job):
+    """For planboard.settle_cards: when a card's job ended, once its card may close (it ended and needs no look, or
+    someone marked it reviewed); 0 when its record is gone; None while it runs or waits for a look."""
+    jd = JOBS_ROOT / str(job or "")
+    if not re.fullmatch(r"[\w.-]+", str(job or "")) or not jd.is_dir():
+        return 0
+    st = effective_status(jd) or {}
+    if st.get("state") not in TERMINAL:
+        return None
+    if needs_look(st.get("state"), st.get("verdict"), st.get("flags") or 0) and str(job) not in load_reviewed():
+        return None
+    return st.get("finished") or 0
+
+
+def card_job_ended(job):
+    """For `plan done` on a card that runs as a job: whether the job has ended (or its record is gone)."""
+    jd = JOBS_ROOT / str(job or "")
+    if not re.fullmatch(r"[\w.-]+", str(job or "")) or not jd.is_dir():
+        return True
+    return (effective_status(jd) or {}).get("state") in TERMINAL
+
+
+def card_running(card):
+    """Whether a card runs right now: a slot is held for it, or the job it started as has not ended."""
+    if card.get("state") in planboard.WAITING + ("working",):
+        return bool(planboard.live_runs(card, run_live))
+    return card.get("state") == "started" and not card_job_ended(card.get("job"))
 
 
 def carry_card(old_job, new_job, by):
@@ -4096,18 +4139,18 @@ def cmd_board(args):
     waiting_cards = planboard.waiting(plan)
     if uncarded_line(now):
         out(uncarded_line(now))
-    for card in plan["cards"]:
-        quiet = planboard.no_news(card, now, run_live)
-        if quiet:
-            out(f"NO NEWS: {card['title']}" + (f" ({card['session']})" if card.get("session") else "")
-                + f" has been working with no new status for {fmt_hours(quiet)}. If it stopped for now: "
-                f"plan pause {card['id']} \"<where it stands>\"; if it goes on: plan status {card['id']} \"...\"")
+    for card in plan["cards"]:      # moved back by the bridge (settle_cards): said on the board for half a day
+        if card.get("moved_back") and card.get("state") in planboard.WAITING and now - card["moved_back"] < MOVED_BACK_SHOWN_S:
+            out(f"MOVED BACK: {card['title']}" + (f" ({card['session']})" if card.get("session") else "")
+                + f" had no news for {planboard.NO_NEWS_HOURS} h and waits again since "
+                f"{planboard._clock(card['moved_back'], now)}. If its work goes on: plan start {card['id']}, then "
+                f"plan status {card['id']} \"...\"")
     if waiting_cards:
         top = planboard.next_card(plan)
         working = sum(1 for c in plan["cards"] if c.get("state") == "working")
         out(f"PLAN: {len(waiting_cards)} card{'s' if len(waiting_cards) != 1 else ''} waiting"
             + (f", {working} being worked on by sessions" if working else "")
-            + (f"; next for a relay job #{planboard.place(plan, top)} {top['title']}" if top else ""))
+            + (f"; first free card for a relay job: #{planboard.place(plan, top)} {top['title']}" if top else ""))
         for card in waiting_cards:
             if card.get("question"):
                 out(f"  QUESTION on #{planboard.place(plan, card)} {card['title']} from {card['question']['by']}: "
@@ -4895,6 +4938,8 @@ def main():
     p_status = pls.add_parser("status", help="set a card's one-line status (no text clears it)")
     p_status.add_argument("card")
     p_status.add_argument("text", nargs="*")
+    p_status.add_argument("--waits-owner", action="store_true",
+                          help="it still waits for the owner (a new status otherwise ends that mark)")
     p_start = pls.add_parser("start", help="a session has started working on its card (relay jobs use run --card)")
     p_start.add_argument("card")
     p_pause = pls.add_parser("pause", help="a working card is set aside for now: it waits again, with an optional new status")

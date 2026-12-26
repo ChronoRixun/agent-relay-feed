@@ -122,8 +122,10 @@ line below it in grey when a slot was leased for the card (`running now on the m
 the session doing the work; it moves to *Running* when that session starts on it and to *Done* when it is finished.
 *Up next* is split into *Next*, *Later* and *Ideas*; Later and Ideas start folded (click a heading to open it, which
 the browser remembers), only cards in Next are offered to the owner session, and a card marked as waiting for the
-owner says "waits for you". Slots held without a card appear under *Running* as grey cards. The
-next card for a relay job is marked with the session that will be told to start it, and a question that session asked
+owner says "waits for you since 04:11" (the mark ends with the card's next status or slot). A card the bridge put back
+because it had no news for 2 hours says "moved back". Slots held without a card appear under *Running* as grey cards.
+The first card a relay job could take when a slot frees is marked "first free card for a relay job" (nothing has
+started; the owner session is told when it can), and a question that session asked
 about a card shows on it in yellow. With `feed_pin` set you can drag cards into order (or use the arrows and **Make
 next**), put it in **Later** or back **To Next**, **Hold** one back, set its **Status**, **Pause** a working card back into *Up next* or mark a card **Done**
 (both click twice), answer a card's question (the answer

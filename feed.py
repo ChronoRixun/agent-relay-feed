@@ -672,9 +672,27 @@ def slot_holders(slots, now):
 
 # ------------------------------------------------------------------ plan board
 
+def _card_job(card, c, reviewed, now):
+    """The outcome of the job a card ran as, on the card shown; returns the job's state, or None when its record
+    is gone (the card then says it was pruned)."""
+    job = str(c.get('job') or '')
+    jd = D.JOBS_ROOT / job
+    if not (re.fullmatch(r'[\w.-]+', job) and jd.is_dir()):
+        card['job_state'] = 'pruned'
+        return None
+    meta = D.load_json(jd / 'meta.json', {}) or {}
+    st = D.effective_status(jd) or {}
+    state = st.get('state', '?')
+    card.update(job_state=state, verdict=st.get('verdict'), flags=st.get('flags') or 0,
+                phase=D.phase_info(jd).get('phase'), label=effective_label(meta, meta.get('profile', '?')),
+                elapsed=(st.get('finished') or now) - (st.get('started') or c.get('started') or now),
+                reviewed=job in reviewed, ended=st.get('finished'))
+    return state
+
+
 CARD_FIELDS = ('id', 'title', 'state', 'agent', 'needs', 'notes', 'links', 'brief', 'cwd', 'owner', 'question',
                'answer', 'job', 'added_by', 'created', 'updated', 'nudged', 'started', 'session', 'status', 'done_at',
-               'done_note', 'status_at', 'group', 'for_owner')
+               'done_note', 'status_at', 'group', 'for_owner', 'for_owner_at', 'moved_back')
 DONE_CARD_DAYS, DONE_CARDS = 7, 20
 
 
@@ -704,24 +722,16 @@ def plan_snapshot(demo=False):
             card['column'] = 'done'
             if now - (c.get('done_at') or 0) > DONE_CARD_DAYS * 86400:
                 continue
+            if c.get('job'):        # a card that ran as a job and closed: its job's outcome stays on it
+                _card_job(card, c, reviewed, now)
         elif c.get('state') == 'started':
-            job = str(c.get('job') or '')
-            jd = D.JOBS_ROOT / job
             card['column'] = 'done'
-            if re.fullmatch(r'[\w.-]+', job) and jd.is_dir():
-                meta = D.load_json(jd / 'meta.json', {}) or {}
-                st = D.effective_status(jd) or {}
-                state = st.get('state', '?')
-                card.update(job_state=state, verdict=st.get('verdict'), flags=st.get('flags') or 0,
-                            phase=D.phase_info(jd).get('phase'), label=effective_label(meta, meta.get('profile', '?')),
-                            elapsed=(st.get('finished') or now) - (st.get('started') or c.get('started') or now),
-                            reviewed=job in reviewed, ended=st.get('finished'))
+            state = _card_job(card, c, reviewed, now)
+            if state:
                 if state not in D.TERMINAL:
                     card['column'] = 'running'
-                elif job not in reviewed and D.needs_look(state, st.get('verdict'), st.get('flags') or 0):
+                elif not card['reviewed'] and D.needs_look(state, card['verdict'], card['flags']):
                     card['column'] = 'look'
-            else:
-                card['job_state'] = 'pruned'
             if card['column'] == 'done' and now - (c.get('started') or 0) > DONE_CARD_DAYS * 86400:
                 continue
         cards.append(card)
@@ -780,7 +790,7 @@ def plan_post(body):
             paused = planboard.pause(root, card, PAGE_BY, str(body.get('text', ''))[:planboard.STATUS_CHARS * 2])
             return 200, dict(ok=True, place=planboard.place(planboard.load(root), paused))
         if action == 'done':
-            planboard.finish(root, card, PAGE_BY, str(body.get('text', ''))[:300])
+            planboard.finish(root, card, PAGE_BY, str(body.get('text', ''))[:300], job_ended=D.card_job_ended)
             return 200, dict(ok=True)
         if action == 'add':
             added = planboard.add(root, str(body.get('title', '')), PAGE_BY,

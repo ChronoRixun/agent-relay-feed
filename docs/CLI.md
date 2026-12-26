@@ -266,21 +266,21 @@ shared resources it needs, notes on what was planned, designed or discussed, and
 
 | Command | What it does |
 |---|---|
-| `plan` (or `plan list [--json]`) | The waiting cards in order, then the last started ones |
+| `plan` (or `plan list [--json]`) | What runs now (`RUNNING NOW`: a slot is held for the card, or its job runs), then the waiting cards in order, then the last started ones |
 | `plan add "<title>" [--brief F] [--agent A] [--cwd D] [--needs build,game] [--notes T \| --notes-file F] [--link L]... [--owner NAME] [--session S] [--status T] [--at N]` | Add a card at the end, or at place N |
 | `plan edit <card> [same fields] [--title T]` | Change a card |
 | `plan show <card>` | One card with its notes, question and history |
 | `plan edit <card> --group next\|later\|ideas` | Which group it is in; only cards in Next (the default) are offered |
-| `plan edit <card> --waits-owner` (`--not-waiting-owner`) | Mark that it waits for the owner's decision |
+| `plan edit <card> --waits-owner` (`--not-waiting-owner`) | Mark that it waits for the owner's decision; shown with the time it was set |
 | `plan mine --session "<name>"` (or `plan --by <name> mine`) | That session's open cards, the longest untouched first, to bring up to date |
 | `plan move <card> --to N` | Move a waiting card |
 | `plan hold <card> [--undo]` | Keep it from starting; it keeps its place |
 | `plan ask <card> "<question>"` | Ask the owner about it; the card is not offered again until they answer |
 | `plan answer <card> "<answer>"` | Answer it; the answer goes to the card's owner session as mail |
-| `plan status <card> "<a few words>"` | One line (up to 240 characters) on where it stands, shown in full on the card; no text clears it |
+| `plan status <card> "<a few words>" [--waits-owner]` | One line (up to 240 characters) on where it stands, shown in full on the card; no text clears it. A new status ends the waits-for-owner mark unless `--waits-owner` says it still waits |
 | `plan start <card>` | A session has started on its own card: it moves to *Running* |
 | `plan pause <card> ["<new status>"]` | It stopped for now (for the day, or until something else is done): it waits again in its place |
-| `plan done <card> [--note N]` | Its work is finished: it shows under *Done* for 7 days and stays in the history |
+| `plan done <card> [--note N]` | Its work is finished: it shows under *Done* for 7 days and stays in the history. A card that runs as a job closes by itself; `plan done` closes it early once the job has ended, never while it runs |
 | `plan unlink <card> [--why W]` | It was linked to the wrong job: it waits again, and the job is not touched |
 | `plan drop <card> [--why W]` | Take it off the plan |
 | `run <agent> ... --card <card>` | Start it: the job takes the card's title, and the card follows the job |
@@ -288,9 +288,10 @@ shared resources it needs, notes on what was planned, designed or discussed, and
 A **session card** (`--session "<name>"`) is work a session does itself rather than a relay job, such as a feature a
 Claude Code session is building: it keeps its place in the order so everything planned is in one list, but it is never
 offered, and its session moves it on with `plan start` and `plan done`. A card started with `run --card` follows its
-job instead, and is done when the job is. A follow-up of that job (`run --resume`, or the automatic resume after a
-connection error) takes the card over, so the card shows the newest result; a follow-up without `--name` keeps the
-name of the job it continues.
+job instead, and closes by itself once the job has ended and needs no look, or someone marked it reviewed (the bridge
+does this whenever queued jobs are checked). A follow-up of that job (`run --resume`, or the automatic resume after a
+connection error) takes the card over, so the card shows the newest result, and opens it again if it had closed; a
+follow-up without `--name` keeps the name of the job it continues.
 
 A card is named by its id (`c-...`), which `plan` lists. Its number is only its place at that moment: it changes when
 another card starts, finishes or is moved, so a command that changes a card or starts a job from it refuses a number and
@@ -315,10 +316,19 @@ wrong a day later; the queue page shows when each status was set. A done card sh
 the bridge's own, marked as automatic on the page, and never changes a status someone wrote. A card the lease cannot
 be linked to only gets a note before `GRANTED`; the lease stands.
 
-A session card that has been working for more than 2 hours with no news (no new status, and no slot leased for it
-since) shows `NO NEWS FOR …` in `plan` and on `board`; a slot held for it right now counts as news: pause it, or give it a status, so the board does not say it is
-being worked on when it is not. A card whose question is open is not offered. `board` shows how many cards
-wait, the next one, and any open question.
+**What keeps itself true.** Nothing on the board stays only because someone forgot to take it back:
+- a card that runs as a job closes when the job has ended and needs no look, or was reviewed (see above);
+- a card being worked on (`plan start`) that has had no news for 2 hours (no new status, and no slot leased for it
+  since; a slot held for it right now counts as news) goes back to waiting in its place, as `plan pause` would. The
+  history says so, `plan` marks it `[MOVED BACK 14:05: NO NEWS]`, and `board` mentions it for 12 hours. If its work goes
+  on, `plan start` brings it back;
+- the waits-for-owner mark ends with the card's next news: a new status (unless it says `--waits-owner` again) or a
+  slot leased for it. `plan` shows it as `[WAITS FOR THE OWNER since 04:11]`, the queue page as "waits for you since
+  04:11", so an old mark looks old;
+- what runs is listed first, under `RUNNING NOW`, as the queue page shows it under *Running*.
+
+A card whose question is open is not offered. `board` shows how many cards wait, the first free card for a relay job
+(the first one a relay job could take when a slot frees; nothing has started), and any open question.
 
 ## Old jobs: `prune` and `keep`
 
