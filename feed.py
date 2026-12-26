@@ -48,7 +48,6 @@ _CMD = re.compile(r'^command \(exit (-?\d+)(, not granted)?\):\s*(.*)$')
 _KIND = re.compile(r'^(message|files changed|web search|mcp tool|error|ERROR|session|turn completed|job \S+ started)\b:?\s*(.*)$')
 _KIMI_TOOL = re.compile(r'tool (\w+): (\{.*?)(?=; tool \w+: \{|$)')
 _RETRY = re.compile(r'Reconnecting\.\.\.|Falling back from WebSockets|stream disconnected', re.I)
-_INBOX_SUFFIX = re.compile(r'-[a-z0-9]{4}$')
 
 
 # ------------------------------------------------------------------ turning commands into words
@@ -242,12 +241,7 @@ def humanize_claude(name, inp):
 # ------------------------------------------------------------------ jobs
 
 def task_name(meta, job_id):
-    if meta.get('name'):
-        return meta['name']
-    src = Path(meta.get('prompt_source') or '')
-    if src.name and src.parent.name == 'inbox':
-        return _INBOX_SUFFIX.sub('', src.stem)
-    return Path(meta.get('cwd') or '').name or job_id
+    return D.job_title(meta, job_id)
 
 
 _activity_cache = {}
@@ -401,7 +395,10 @@ def job_summary(jd, now):
         backend=meta.get('backend'), mode=meta.get('mode'), cwd=meta.get('cwd'), state=state,
         started=started, finished=finished, elapsed=(finished or now) - started, idle=idle if running else None,
         # a worker waiting for an answer is quiet on purpose
-        stalled=running and idle > STALL_S and not info['question'], loop=running and loop, retries=retries,
+        stalled=running and idle > STALL_S and not info['question'] and not D.is_paused(info.get('phase')),
+        loop=running and loop, retries=retries, paused=running and D.is_paused(info.get('phase')),
+        # whose answer a question waits for: the session that started the job (`run --owner`); None means the owner
+        waiting_for=D.job_owner(meta),
         now_msg=msgs[-1]['text'] if msgs else None, now_msg_t=msgs[-1]['t'] if msgs else None,
         current=cmds[-1] if cmds else None,
         counts=dict(commands=len(cmds), failed=sum(1 for e in cmds if e.get('rc') and not e.get('refused')),
@@ -449,6 +446,7 @@ def claude_job_summary(rec, now):
         backend='claude', mode=None, cwd=rec['workdir'], state=rec['state'], total_cost_usd=None, max_minutes=None,
         started=rec['started'], finished=finished, elapsed=(finished or now) - rec['started'],
         idle=idle if running else None, stalled=running and idle > STALL_S, loop=running and loop, retries=0,
+        paused=False, waiting_for=None,
         now_msg=msgs[-1]['text'] if msgs else None, now_msg_t=msgs[-1]['t'] if msgs else None,
         current=cmds[-1] if cmds else None,
         counts=dict(commands=rec['steps'], failed=rec['failed'], files=rec['edits'], messages=rec['messages'],
@@ -641,16 +639,42 @@ def snapshot(hours, demo=False):
         slots = []
     quiet = D.quiet_rows(now) if CONFIG['resources'] else []
     return dict(now=now, jobs=jobs, processes=watched_processes(cwds), slots=slots, quiet=quiet, stall=STALL_S,
+                holders=slot_holders(slots, now),
                 can_answer=bool(CONFIG['feed_pin']), api_spend=D.api_spend(now),
                 nous_spend=dict(month=D.nous.month_spend(D.DELEGATE_ROOT, now), budget=CONFIG['nous_monthly_usd'] or None),
                 process_panel=bool(CONFIG['watched_processes']), checkpoint_minutes=CONFIG['checkpoint_minutes'])
+
+
+def slot_holders(slots, now):
+    """Sessions and scripts holding slots by name (not jobs, which have cards of their own on the feed): one row each,
+    [dict(holder, what=[(resource, count, alone)], since, card)], so the feed shows work no relay job does."""
+    try:
+        plan = planboard.load(D.DELEGATE_ROOT)
+        cards = {(r.get('resource'), r.get('holder')): c['title'] for c in plan['cards'] for r in planboard.runs(c)}
+    except (OSError, ValueError):
+        cards = {}
+    rows = {}
+    for r in slots:
+        for h in r.get('held') or []:
+            if not h.get('until'):          # a job's slot: the job is on the feed already
+                continue
+            row = rows.setdefault(h['holder'], dict(holder=h['holder'], what={}, since=h.get('since') or now, card=None))
+            row['what'][r['name']] = row['what'].get(r['name'], 0) + 1
+            row['since'] = min(row['since'], h.get('since') or now)
+            row['card'] = row['card'] or cards.get((r['name'], h['holder']))
+    out = []
+    for row in rows.values():
+        total = {r['name']: r['slots'] for r in slots}
+        row['what'] = [(name, n, n >= total.get(name, 1) > 1) for name, n in row['what'].items()]
+        out.append(row)
+    return sorted(out, key=lambda r: r['since'])
 
 
 # ------------------------------------------------------------------ plan board
 
 CARD_FIELDS = ('id', 'title', 'state', 'agent', 'needs', 'notes', 'links', 'brief', 'cwd', 'owner', 'question',
                'answer', 'job', 'added_by', 'created', 'updated', 'nudged', 'started', 'session', 'status', 'done_at',
-               'done_note', 'status_at')
+               'done_note', 'status_at', 'group', 'for_owner')
 DONE_CARD_DAYS, DONE_CARDS = 7, 20
 
 
@@ -709,7 +733,8 @@ def plan_snapshot(demo=False):
                   in ('running', 'starting') and D.effective_status(jd).get('state') not in D.TERMINAL)
     quiet = [q['holder'] for q in (D.quiet_rows(now) if CONFIG['resources'] else []) if q.get('granted')]
     top = planboard.next_card(data)
-    uncarded = [dict(holder=r['holder'], what=r['what'], since=r['since']) for r in D.uncarded_holds(now)]
+    uncarded = [dict(holder=r['holder'], what=r['what'], since=r['since'], alone=r.get('alone') or [])
+                for r in D.uncarded_holds(now)]
     return dict(now=now, cards=cards, log=data['log'][-40:], can_edit=bool(CONFIG['feed_pin']), running=running,
                 uncarded=uncarded,
                 next=top['id'] if top else None,
@@ -721,7 +746,7 @@ PAGE_BY = 'owner'       # how a change made on the page is named in the plan's h
 
 def plan_post(body):
     """A change to the plan from the queue page (the PIN is already checked): move, hold, answer, add, set a
-    card's status, pause it or mark it done.
+    card's status, put it in another group (next, later, ideas), pause it or mark it done.
     Returns (status, reply)."""
     action = str(body.get('action', ''))
     card = str(body.get('card', ''))
@@ -748,6 +773,9 @@ def plan_post(body):
         if action == 'status':
             changed = planboard.set_status(root, card, str(body.get('text', ''))[:planboard.STATUS_CHARS * 2], PAGE_BY)
             return 200, dict(ok=True, status=changed.get('status'))
+        if action == 'group':
+            moved = planboard.edit(root, card, PAGE_BY, group=str(body.get('group', '')))
+            return 200, dict(ok=True, group=planboard.group(moved))
         if action == 'pause':
             paused = planboard.pause(root, card, PAGE_BY, str(body.get('text', ''))[:planboard.STATUS_CHARS * 2])
             return 200, dict(ok=True, place=planboard.place(planboard.load(root), paused))

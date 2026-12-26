@@ -270,7 +270,9 @@ shared resources it needs, notes on what was planned, designed or discussed, and
 | `plan add "<title>" [--brief F] [--agent A] [--cwd D] [--needs build,game] [--notes T \| --notes-file F] [--link L]... [--owner NAME] [--session S] [--status T] [--at N]` | Add a card at the end, or at place N |
 | `plan edit <card> [same fields] [--title T]` | Change a card |
 | `plan show <card>` | One card with its notes, question and history |
-| `plan mine --session "<name>"` | That session's open cards, the longest untouched first, to bring up to date |
+| `plan edit <card> --group next\|later\|ideas` | Which group it is in; only cards in Next (the default) are offered |
+| `plan edit <card> --waits-owner` (`--not-waiting-owner`) | Mark that it waits for the owner's decision |
+| `plan mine --session "<name>"` (or `plan --by <name> mine`) | That session's open cards, the longest untouched first, to bring up to date |
 | `plan move <card> --to N` | Move a waiting card |
 | `plan hold <card> [--undo]` | Keep it from starting; it keeps its place |
 | `plan ask <card> "<question>"` | Ask the owner about it; the card is not offered again until they answer |
@@ -303,7 +305,12 @@ starts it, at most once every 30 minutes.
 game run with builds beside it). While any of them is held, the card shows `running now on the main PC (game, build)
 since 02:27`, and on the queue page it sits under *Running* (its place in *Up next* is kept); once the last one is
 released, runs out or its job ends, `last run on the main PC (game) 02:27 to 03:25`. The history notes only when the
-card starts and stops running. `board`, `slots` and the queue page also list slots held without a card
+card starts and stops running. A named holder (`--as`) that leases again without `--card` is linked to the open card
+it last leased for, within a day, and told so before `GRANTED`; `--card none` leaves it out (and forgets it).
+
+A status that says "today", "tonight", "tomorrow" or "this evening" gets a hint to write the date instead, since it is
+wrong a day later; the queue page shows when each status was set. A done card shows the note given with `plan done`
+(or "done, no result noted") instead of its last status. `board`, `slots` and the queue page also list slots held without a card
 (`RUNNING WITHOUT A CARD: evening-run (second-pc, 4h 18m)`), leaving out jobs, which are on the board already. The machine is `machine_name` ([CONFIG](CONFIG.md#jobs)), or a remote slot's `remote`. The line is
 the bridge's own, marked as automatic on the page, and never changes a status someone wrote. A card the lease cannot
 be linked to only gets a note before `GRANTED`; the lease stands.

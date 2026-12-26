@@ -331,7 +331,7 @@ function render(d) {
   const live = d.jobs.filter(running).sort((a, b) => (ORDER[status(a)] - ORDER[status(b)]) || (a.started - b.started));
   const queued = d.jobs.filter(j => j.state === 'queued');
   const done = d.jobs.filter(j => !running(j) && j.state !== 'queued').sort((a, b) => (b.finished || 0) - (a.finished || 0));
-  const asking = live.filter(j => j.question), quiet = live.filter(j => !j.question && (j.stalled || j.loop));
+  const asking = live.filter(j => j.question && !j.waiting_for), quiet = live.filter(j => !j.question && (j.stalled || j.loop));
   const flagged = done.filter(j => (j.flags || j.state !== 'done' || ['fail', 'blocked', 'partial'].includes(j.verdict)) && !j.reviewed).length;
   const stat = (n, label, cls) => `<div class="stat ${n ? cls : 'zero'}"><b class="num">${n}</b><span>${label}</span></div>`;
   document.getElementById('stats').innerHTML = stat(live.length, 'in flight', '') + stat(asking.length, 'asking', 'ask') +
@@ -446,7 +446,7 @@ function typing() { const a = document.activeElement; return !!(a && a.closest &
 // ---- a waiting question should be hard to miss ---------------------------------------------
 const knownQuestions = new Set(); let firstRender = true;
 function announce(jobs, baseTitle) {
-  const asking = jobs.filter(j => j.question && (j.state === 'running' || j.state === 'starting'));
+  const asking = jobs.filter(j => j.question && !j.waiting_for && (j.state === 'running' || j.state === 'starting'));
   document.title = asking.length ? `(${asking.length}) needs an answer · ${baseTitle}` : baseTitle;
   let fresh = false;
   for (const j of asking) { const k = j.id + '|' + j.question_since; if (!knownQuestions.has(k)) { knownQuestions.add(k); fresh = true; } }

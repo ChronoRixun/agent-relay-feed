@@ -119,10 +119,13 @@ the cards that started, in the column their job is in (*Running*, *Needs a look*
 opens that job on the Review page, however long ago it finished). Click a
 card for its notes, brief, links and history. A card's status line shows under its title, with the bridge's own
 line below it in grey when a slot was leased for the card (`running now on the main PC since 02:27`, marked automatic), and a session card names
-the session doing the work; it moves to *Running* when that session starts on it and to *Done* when it is finished. The
+the session doing the work; it moves to *Running* when that session starts on it and to *Done* when it is finished.
+*Up next* is split into *Next*, *Later* and *Ideas*; Later and Ideas start folded (click a heading to open it, which
+the browser remembers), only cards in Next are offered to the owner session, and a card marked as waiting for the
+owner says "waits for you". Slots held without a card appear under *Running* as grey cards. The
 next card for a relay job is marked with the session that will be told to start it, and a question that session asked
 about a card shows on it in yellow. With `feed_pin` set you can drag cards into order (or use the arrows and **Make
-next**), **Hold** one back, set its **Status**, **Pause** a working card back into *Up next* or mark a card **Done**
+next**), put it in **Later** or back **To Next**, **Hold** one back, set its **Status**, **Pause** a working card back into *Up next* or mark a card **Done**
 (both click twice), answer a card's question (the answer
 goes to that session's mail) and add a card with a title and notes. The page starts nothing: the owner session does that with
 `run --card`. *Recent changes* lists who moved, held, asked and started what.
@@ -140,9 +143,16 @@ screenshots on this page show invented demo jobs.
 Set `feed_pin` (four characters or more) and the feed, mission-control and Orbit pages gain an answer box on every
 waiting question and a message box on every running relay job. The page asks for the PIN once and remembers it in that
 browser. The PIN allows `answer`, `tell`, the review page's reviewed mark and, on the plan board, moving, holding,
-answering, adding, setting the status of, pausing and finishing cards. It cannot start, cancel or change jobs. Five wrong PINs from one address lock that address out for five minutes. Without `feed_pin` the
+answering, adding, grouping, setting the status of, pausing and finishing cards. It cannot start, cancel or change jobs. Five wrong PINs from one address lock that address out for five minutes. Without `feed_pin` the
 feed stays read-only. The feed speaks plain HTTP, so anyone who can watch your network traffic can read the PIN: use it
 on a network you trust, and do not reuse a password.
+
+**Whose question.** A job started by a supervising session (`run --owner <name>`) asks that session: the feed shows
+"asks <name>" in grey, and the session answers. "needs your answer" (violet) is for questions nobody else answers,
+and only those are counted and chimed below. A worker that waits on purpose names a stage `paused: <what> until
+<time>`: it shows as paused, not as a question and not as quiet. Below the jobs under *Working now*, the feed lists
+sessions and scripts holding slots by name, with the card they work for or "no plan card", and "alone" when one name
+holds every slot of a resource.
 
 **Hard to miss.** The pages put the number of waiting questions in the browser tab's title and the feed and
 mission-control pages play a short chime when a new one arrives (browsers allow the sound only after you have clicked

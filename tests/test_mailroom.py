@@ -149,7 +149,7 @@ class MailTests(unittest.TestCase):
         self.assertIn("Owners of recent jobs: supervisor", sent)
         self.assertNotIn("check the spelling", self.message("hello"))
         board = self.call(D.cmd_board, SimpleNamespace(hours=12))
-        self.assertIn("for supervsor from codex, unread for", board)
+        self.assertIn("1 for supervsor (newest", board)
         listing = self.call(D.cmd_mail, SimpleNamespace(id=None, owner="supervisor", wait=0))
         self.assertIn("unread", listing)
         self.assertNotIn("supervsor", listing)

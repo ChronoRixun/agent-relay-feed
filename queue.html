@@ -41,6 +41,7 @@ main { padding: 14px 16px 30px; }
 .card.drag { opacity: .45; }
 .card.over { border-color: var(--blue); }
 .card.held { opacity: .7; border-style: dashed; }
+.card.ghost { opacity: .75; border-style: dashed; background: var(--soft); }
 .t { font-weight: 600; cursor: pointer; }
 .t .n { color: var(--muted); font-weight: 500; margin-right: 4px; }
 .m { color: var(--muted); font-size: 12.5px; }
@@ -51,6 +52,7 @@ main { padding: 14px 16px 30px; }
 .chip.bad { color: var(--red); border-color: var(--red); }
 .chip.run { color: var(--blue); border-color: var(--blue); }
 .chip.hidden { display: none; }
+.grp { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 8px 2px 6px; cursor: pointer; user-select: none; }
 .chip.sess { color: var(--violet); border-color: var(--violet); }
 .st { font-size: 12.5px; margin-top: 3px; overflow-wrap: anywhere; }
 .st::before { content: "● "; color: var(--violet); }
@@ -95,7 +97,6 @@ section.hist div { font-size: 12.5px; color: var(--muted); padding: 2px 0; }
     <div class="col" id="col-look"><h2><span>Needs a look</span><span id="n-look"></span></h2><div class="list"></div></div>
     <div class="col" id="col-done"><h2><span>Done</span><span id="n-done"></span></h2><div class="list"></div></div>
   </div>
-  <div class="m" id="uncarded" style="margin-top:12px"></div>
   <section class="hist"><h2>Recent changes</h2><div id="hist"></div></section>
 </main>
 <script>
@@ -107,6 +108,11 @@ function safeGet(k) { try { return localStorage.getItem(k); } catch { return nul
 function safeSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
 function ago(t) { const s = Math.max(0, Math.round(snap.now - t)); return s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; }
 function dur(s) { s = Math.round(s || 0); return s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm'; }
+function stamp(t) {      // "21:04" today, "12-25 21:04" another day
+  const d = new Date(t * 1000), n = new Date(snap.now * 1000), p = x => String(x).padStart(2, '0');
+  const hm = p(d.getHours()) + ':' + p(d.getMinutes());
+  return d.toDateString() === n.toDateString() ? hm : p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + hm;
+}
 function chip(text, cls) { return el('span', 'chip' + (cls ? ' ' + cls : '') + (text ? '' : ' hidden'), text); }
 
 async function post(body) {
@@ -153,7 +159,12 @@ function head(c, card, withPlace) {
   t.append(document.createTextNode(c.title));
   t.onclick = () => { open.has(c.id) ? open.delete(c.id) : open.add(c.id); render(); };
   card.append(t);
-  if (c.status) card.append(el('div', 'st', c.status));
+  if (c.state === 'done') card.append(el('div', 'st', c.done_note || 'done, no result noted'));     // its result, not its last status
+  else if (c.status) {
+    const st = el('div', 'st', c.status);
+    if (c.status_at) st.append(el('span', 'm', ' · ' + stamp(c.status_at)));
+    card.append(st);
+  }
   if (c.auto) { const a = el('div', 'auto', c.auto + ' (automatic)'); a.title = 'Set by the bridge from the slot leased for this card'; card.append(a); }
 }
 
@@ -189,6 +200,7 @@ function planned(c, i, list) {
   if (isNext) chips.append(chip(snap.owner + ' starts this next', 'next'));
   if (c.session) chips.append(chip(c.session, 'sess'));
   if (c.state === 'held') chips.append(chip('held'));
+  if (c.for_owner) chips.append(chip('waits for you', 'warn'));
   if (c.agent) chips.append(chip(c.agent));
   for (const n of c.needs || []) chips.append(chip('needs ' + n));
   if (c.nudged && isNext) chips.append(chip('offered ' + ago(c.nudged), 'run'));
@@ -216,10 +228,13 @@ function planned(c, i, list) {
     down.onclick = () => act({action: 'move', card: c.id, to: c.place + 1}, err);
     const top = el('button', '', 'Make next'); top.disabled = i === 0;
     top.onclick = () => act({action: 'move', card: c.id, to: 1}, err);
+    const regroup = el('button', '', c.group ? 'To Next' : 'Later');
+    regroup.title = c.group ? 'Back into Next: offered in its turn' : 'Keep it for later: not offered until it is back in Next';
+    regroup.onclick = () => act({action: 'group', card: c.id, group: c.group ? 'next' : 'later'}, err);
     const hold = el('button', '', c.state === 'held' ? 'Let go' : 'Hold');
     hold.onclick = () => act({action: 'hold', card: c.id, on: c.state !== 'held'}, err);
     const [edit, more] = statusAndDone(c, err);
-    ctl.append(up, down, top, hold, ...more);
+    ctl.append(up, down, top, regroup, hold, ...more);
     card.append(...edit, ctl);
     card.draggable = true;
     card.addEventListener('dragstart', () => { dragId = c.id; card.classList.add('drag'); });
@@ -243,7 +258,7 @@ function startedCard(c) {
     chips.append(chip('working since ' + ago(c.started), 'run'));
     if (c.no_news) chips.append(chip('no news for ' + dur(c.no_news), 'warn'));
   }
-  else if (c.state === 'done') { chips.append(chip('done ' + ago(c.done_at), 'next')); if (c.done_note) card.append(el('div', 'm', c.done_note)); }
+  else if (c.state === 'done') chips.append(chip('done ' + ago(c.done_at), 'next'));
   else if (c.state === 'planned' || c.state === 'held') chips.append(chip('#' + c.place + ' in Up next' + (c.state === 'held' ? ', held' : '')));
   else if (c.job_state === 'pruned') chips.append(chip('job record pruned'));
   else if (c.column === 'running') chips.append(chip(c.phase ? 'stage: ' + c.phase : c.job_state, 'run'));
@@ -270,6 +285,34 @@ function startedCard(c) {
   return card;
 }
 
+function ghostCard(u) {      // a slot held without a card: work the board would otherwise not show
+  const card = el('div', 'card ghost');
+  card.append(el('div', 't', 'no card: ' + u.holder));
+  const chips = el('div', 'chips');
+  for (const w of u.what) chips.append(chip(w + ((u.alone || []).includes(w) ? ', alone' : '')));
+  chips.append(chip(dur(snap.now - u.since), 'run'));
+  card.append(chips);
+  card.title = 'A slot held without naming a plan card (lease --card <id> links it)';
+  return card;
+}
+
+const GROUPS = [['next', 'Next'], ['later', 'Later'], ['ideas', 'Ideas']];
+function folded(g) { const v = safeGet('queue.fold.' + g); return v === null ? g !== 'next' : v === '1'; }
+function groupedPlanned(list) {      // Next open, Later and Ideas folded unless opened (remembered in this browser)
+  const out = [], groupOf = c => c.group || 'next';
+  const shown = GROUPS.filter(([g]) => list.some(c => groupOf(c) === g));
+  for (const [g, label] of shown) {
+    const items = list.filter(c => groupOf(c) === g);
+    if (shown.length > 1 || g !== 'next') {
+      const head = el('div', 'grp', (folded(g) ? '▸ ' : '▾ ') + label + ' · ' + items.length);
+      head.onclick = () => { safeSet('queue.fold.' + g, folded(g) ? '0' : '1'); render(); };
+      out.push(head);
+    }
+    if (!folded(g) || (shown.length === 1 && g === 'next')) out.push(...items.map(c => planned(c, list.indexOf(c), list)));
+  }
+  return out;
+}
+
 function render() {
   if (!snap) return;
   const cols = {planned: [], running: [], look: [], done: []};
@@ -278,16 +321,16 @@ function render() {
   for (const name of ['look', 'done']) cols[name].sort((a, b) => (b.ended || 0) - (a.ended || 0));   // newest first
   for (const [name, list] of Object.entries(cols)) {
     const box = document.querySelector('#col-' + name + ' .list');
-    box.replaceChildren(...list.map((c, i) => name === 'planned' ? planned(c, i, list) : startedCard(c)));
-    if (!list.length) box.append(el('div', 'empty', name === 'planned' ? 'Nothing planned. Sessions add cards with delegate.py plan add.' : 'None.'));
+    if (name === 'planned') box.replaceChildren(...groupedPlanned(list));
+    else box.replaceChildren(...list.map(c => startedCard(c)));
+    if (name === 'running') for (const u of snap.uncarded || []) box.append(ghostCard(u));
+    if (!box.children.length) box.append(el('div', 'empty', name === 'planned' ? 'Nothing planned. Sessions add cards with delegate.py plan add.' : 'None.'));
     $('n-' + name).textContent = list.length || '';
   }
   $('status').textContent = snap.running + ' of ' + snap.cap + ' relay slots in use' +
     (snap.quiet.length ? ' · quiet window held by ' + snap.quiet.join(', ') : '') +
     (snap.can_edit ? '' : snap.demo ? ' · invented demo cards' : ' · read-only (set feed_pin to change the plan here)');
   $('addbtn').style.display = snap.can_edit ? '' : 'none';
-  $('uncarded').textContent = (snap.uncarded || []).length ? 'Slots held without a card: ' + snap.uncarded.map(u =>
-    u.holder + ' (' + u.what.join(', ') + ', ' + dur(snap.now - u.since) + ')').join(' · ') : '';
   $('hist').replaceChildren(...snap.log.slice().reverse().slice(0, 20).map(e => el('div', '', ago(e.t) + ' · ' + e.by + ' · ' + (e.title || e.card) + ': ' + e.what)));
 }
 

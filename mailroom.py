@@ -127,6 +127,11 @@ def take_unread(root, name):
             if m.get("to") == name and _create(folder(root) / f"{m['id']}.read.json", {"t": time.time()})]
 
 
+def retire(root, mid, why):
+    """Mark a message read without anyone being shown it (it was replaced by a newer one). False if it was read."""
+    return _create(folder(root) / f"{mid}.read.json", {"t": time.time(), "retired": str(why)[:200]})
+
+
 def take_replies(root, name):
     """Answers to `name`'s own messages that it has not been shown yet, marked as shown."""
     answered = (get(root, i) for i in _ids(root, having="reply", lacking="reply-read"))

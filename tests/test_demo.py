@@ -40,7 +40,7 @@ class DemoTests(unittest.TestCase):
                 else:
                     self.assertIsInstance(event['text'], str)
         self.assertEqual(set(snap), {'now', 'jobs', 'processes', 'process_panel', 'slots', 'stall',
-                                     'can_answer', 'api_spend', 'nous_spend', 'checkpoint_minutes'})
+                                     'can_answer', 'api_spend', 'nous_spend', 'checkpoint_minutes', 'holders'})
         for row in snap['slots']:       # the same keys a live slot row has
             self.assertEqual(set(row), {'name', 'slots', 'rule', 'held', 'waiting', 'baseline', 'restored', 'closed'})
         process_renderer = page.split('function pc(')[1].split('function render(')[0]

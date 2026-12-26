@@ -33,7 +33,9 @@ TITLE_CHARS, NOTES_CHARS, TEXT_CHARS, LINK_CHARS, MAX_LINKS, MAX_NEEDS = 120, 80
 STATUS_CHARS, SESSION_CHARS = 240, 60
 NO_NEWS_HOURS = 2       # a working card whose status has not changed for this long is shown as having no news
 LOG_KEEP = 500
-EDITABLE = ("title", "brief", "agent", "cwd", "needs", "notes", "links", "owner", "session", "status")
+EDITABLE = ("title", "brief", "agent", "cwd", "needs", "notes", "links", "owner", "session", "status", "group",
+            "for_owner")
+GROUPS = ("next", "later", "ideas")     # a card with no group is in "next"; only "next" cards are offered
 
 
 def _clean(text, limit):
@@ -111,6 +113,11 @@ def find(data, ref, by_place=False):
     raise ValueError(f"no such card: {ref}")
 
 
+def group(card):
+    """The card's group: "next" (also for a card with none), "later" or "ideas"."""
+    return card.get("group") if card.get("group") in GROUPS else "next"
+
+
 def place(data, card):
     """1-based place of a waiting card, else None."""
     cards = waiting(data)
@@ -139,6 +146,13 @@ def _fields(card, fields):
             value = _one_line(value, SESSION_CHARS) or None
         elif key == "status":
             value = _one_line(value, STATUS_CHARS) or None
+        elif key == "group":
+            value = str(value).strip().lower()
+            if value not in GROUPS:
+                raise ValueError(f"--group takes one of: {', '.join(GROUPS)}")
+            value = None if value == "next" else value
+        elif key == "for_owner":
+            value = bool(value) or None
         elif key == "notes":
             value = _clean(value, NOTES_CHARS)
         elif key == "links":
@@ -530,8 +544,8 @@ def next_card(data):
     """The card to offer next: the first waiting card that is not held or a session's own. If it has an open question,
     nothing is offered: the order is the owner's, and the card waits for their answer."""
     for card in waiting(data):
-        if card.get("state") == "held" or card.get("session"):
-            continue        # a session card is its session's own work: never offered as a relay job
+        if card.get("state") == "held" or card.get("session") or card.get("group") in ("later", "ideas"):
+            continue        # held, a session's own work, or not in the Next group: never offered
         return None if card.get("question") else card
     return None
 

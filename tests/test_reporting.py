@@ -168,7 +168,7 @@ class SlotsAndQuestionsTests(unittest.TestCase):
         jd, _ = make_job(self.td, 'job-q')
         D.journal(jd, 'asked', text)
         board = call(D.cmd_board, hours=12)
-        self.assertIn('ASKING (waiting', board)
+        self.assertIn('ASKING YOU (waiting', board)
         self.assertIn('(full question: python', board)
         self.assertIn('status job-q', board)
         with contextlib.redirect_stdout(io.StringIO()) as out:

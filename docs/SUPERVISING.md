@@ -97,7 +97,8 @@ that starts it. Start it if you agree; if you do not (the order looks wrong, som
 Work that sessions do themselves goes on the board too, so the owner sees the whole queue: add it with
 `--session "<name>"`. Such a card is never offered; keep its `plan status` current ("needs the owner's go",
 "waiting on the build"), and move it with `plan start` and `plan done --note "<what shipped>"`. When a session stops for the day, or waits on
-something else, `plan pause <id> "<where it stands>"` puts the card back in the queue; `board` points out cards that
+something else, `plan pause <id> "<where it stands>"` puts the card back in the queue; `plan edit <id> --group later` (or `ideas`)
+keeps a card out of the offers until it is back in Next, and `--waits-owner` marks one the owner has to decide; `board` points out cards that
 have been working for 2 hours with no news. Sessions that add `--card <id>` to their `lease` commands keep their cards'
 automatic line current by themselves, and `plan mine --session "<name>"` lists what a session should bring up to date.
 

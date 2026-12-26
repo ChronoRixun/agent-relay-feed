@@ -136,6 +136,8 @@ form.send.tell button { background: var(--blue); }
   .row .c-model, .row .c-end, .row .sum { display: none; }
   .tl li { grid-template-columns: 54px 20px 1fr auto; }
 }
+.holders { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; padding: 8px 12px;
+  border: 1px dashed var(--line); border-radius: 10px; background: var(--soft); font-size: 13px; }
 </style>
 </head>
 <body>
@@ -226,7 +228,10 @@ function boardRow(j, now) {
   if (j.stalled) flags.push(`<span class="badge amber">quiet ${dur(j.idle)}</span>`);
   if (j.loop) flags.push(`<span class="badge red">possible loop</span>`);
   if (j.queued) flags.push(`<span class="badge grey" title="sent with tell; read at the next stage change">${j.queued} queued</span>`);
-  if (j.question) flags.unshift(`<span class="badge violet">needs an answer · ${dur(now - j.question_since)}</span>`);
+  if (j.paused) flags.push(`<span class="badge grey" title="the worker waits on purpose">paused</span>`);
+  if (j.question) flags.unshift(j.waiting_for
+    ? `<span class="badge grey" title="the session that started this job answers it">asks ${esc(j.waiting_for)} · ${dur(now - j.question_since)}</span>`
+    : `<span class="badge violet">needs your answer · ${dur(now - j.question_since)}</span>`);
   const ask = j.question ? `<span class="b-ask"><span class="q">${esc(j.question)}</span>` +
     (canAnswer ? `<form class="send" data-send="answer" data-job="${esc(j.id)}"><input placeholder="Type your answer…" autocomplete="off"><button>Answer</button></form>`
       : `<span class="how mono">delegate.py answer ${esc(j.id)} "…"</span>`) + '</span>' : '';
@@ -235,7 +240,7 @@ function boardRow(j, now) {
   const phase = j.phase
     ? `<span class="ph">${esc(j.phase)}</span> <span class="muted">· ${dur(now - j.phase_since)}${j.phases > 1 ? ` · stage ${j.phases}` : ''}</span>`
     : `<span class="muted">no stage named yet${c ? ` · ${esc(c.verb)} ${esc(c.detail)}` : ''}</span>`;
-  return `<div class="brow ${j.question ? 'ask' : j.loop ? 'bad' : j.stalled ? 'warn' : ''}">
+  return `<div class="brow ${j.question && !j.waiting_for ? 'ask' : j.loop ? 'bad' : j.stalled ? 'warn' : ''}">
     <span class="b-name"><span class="live"></span><b>${esc(j.name)}</b>${model(j, true)}</span>
     <span class="b-phase">${phase}</span>
     <span class="b-times"><span>running <b>${dur(j.elapsed)}</b></span><span>active <b>${dur(j.idle || 0)}</b> ago</span>${flags.join('')}</span>${ask}
@@ -248,7 +253,8 @@ function card(j, now) {
   if (j.retries) warn.push(`<span class="badge grey">${j.retries} reconnects</span>`);
   if (j.counts && j.counts.errors) warn.push(`<span class="badge red">${j.counts.errors} errors</span>`);
   if (j.queued) warn.push(`<span class="badge grey">${j.queued} queued</span>`);
-  const cls = j.question ? 'ask' : j.loop ? 'bad' : j.stalled ? 'warn' : '';
+  if (j.paused) warn.push(`<span class="badge grey" title="the worker waits on purpose">paused</span>`);
+  const cls = j.question && !j.waiting_for ? 'ask' : j.loop ? 'bad' : j.stalled ? 'warn' : '';
   const mode = j.mode === 'full' ? '<span class="chip full">full access</span>' : j.mode === 'read' ? '<span class="chip read">read-only</span>' : '';
   const c = j.current;
   const nowLine = c ? `<div class="now"><span class="lbl">Now</span><span>${ICON[c.icon] || '·'}</span>` +
@@ -262,7 +268,7 @@ function card(j, now) {
     <div class="top"><span class="live"></span><span class="name">${esc(j.name)}</span>${model(j)}${mode}</div>
     <div class="metaline"><span>running ${dur(j.elapsed)}</span><span>last activity ${dur(j.idle || 0)} ago</span>${nested(j)}${warn.join('')}</div>
     ${j.now_msg ? `<div class="note ${isOpen ? 'open' : ''}" data-toggle="${esc(j.id)}"><div class="when">latest note · ${j.now_msg_t} · ${ago(j.now_msg_t, now)}</div><div class="txt">${md(j.now_msg)}</div></div>` : ''}
-    ${j.question ? `<div class="note ask open"><div class="when">needs an answer · waiting ${dur(now - j.question_since)}</div><div class="txt">${esc(j.question)}</div></div>` : ''}
+    ${j.question ? `<div class="note ${j.waiting_for ? '' : 'ask'} open"><div class="when">${j.waiting_for ? 'question for ' + esc(j.waiting_for) : 'needs your answer'} · waiting ${dur(now - j.question_since)}</div><div class="txt">${esc(j.question)}</div></div>` : ''}
     ${j.phase ? `<div class="now"><span class="lbl">Stage</span><span class="what"><b>${esc(j.phase)}</b></span><span class="muted" style="flex:none;font-size:12px">for ${dur(now - j.phase_since)}</span></div>` : ''}
     ${nowLine}
     <div class="stats"><span><b>${k.commands || 0}</b> steps</span><span class="${k.failed ? 'fail' : ''}"><b>${k.failed || 0}</b> ${j.source === 'claude' ? 'failed steps' : 'non-zero exits'}</span><span><b>${k.messages || 0}</b> notes</span><span><b>${k.files || 0}</b> file edits</span>${j.tokens ? `<span title="${j.source === 'codex' ? 'Cumulative output tokens · latest input tokens (not API spend)' : 'output tokens so far · size of the latest prompt'}"><b>${tok(j.tokens.output)}</b> out · <b>${tok(j.tokens.context)}</b> context</span>` : ''}</div>
@@ -333,8 +339,12 @@ function render(d) {
   document.getElementById('pc').innerHTML = pc(d.processes || [], d.process_panel) + ' ' + quietPills(d.quiet, d.now) + ' ' + slots(d.slots || [], d.now) + spend(d.api_spend) + spend(d.nous_spend, 'Nous');
   document.getElementById('boardwrap').hidden = !running.length;
   document.getElementById('board').innerHTML = running.map(j => boardRow(j, d.now)).join('');
-  document.getElementById('running').innerHTML = running.length ? running.map(j => card(j, d.now)).join('')
-    : '<div class="empty">No agent is working right now.</div>';
+  const holders = (d.holders || []).map(h => `<div class="holder"><b>${esc(h.holder)}</b> <span class="muted">holds</span> ` +
+    h.what.map(([name, n, alone]) => `${esc(name)}${n > 1 ? ' ×' + n : ''}${alone ? ' (alone)' : ''}`).join(', ') +
+    ` <span class="muted">· ${dur(d.now - h.since)}${h.card ? ' · for: ' + esc(h.card) : ' · no plan card'}</span></div>`).join('');
+  document.getElementById('running').innerHTML = (running.length ? running.map(j => card(j, d.now)).join('') : '')
+    + (holders ? `<div class="holders">${holders}</div>` : '')
+    + (running.length || holders ? '' : '<div class="empty">No agent is working right now.</div>');
   document.getElementById('finished').innerHTML = done.length ? done.map(finishedRow).join('')
     : '<div class="empty" style="border:0">Nothing finished recently.</div>';
 }
@@ -381,8 +391,9 @@ function typing() { const a = document.activeElement; return !!(a && a.closest &
 // ---- a waiting question should be hard to miss ---------------------------------------------
 const knownQuestions = new Set(); let firstRender = true;
 function announce(jobs, baseTitle) {
-  const asking = jobs.filter(j => j.question && (j.state === 'running' || j.state === 'starting'));
-  document.title = asking.length ? `(${asking.length}) needs an answer · ${baseTitle}` : baseTitle;
+  // only questions nobody else answers are the owner's: one for a supervising session is that session's to answer
+  const asking = jobs.filter(j => j.question && !j.waiting_for && (j.state === 'running' || j.state === 'starting'));
+  document.title = asking.length ? `(${asking.length}) needs your answer · ${baseTitle}` : baseTitle;
   let fresh = false;
   for (const j of asking) { const k = j.id + '|' + j.question_since; if (!knownQuestions.has(k)) { knownQuestions.add(k); fresh = true; } }
   if (fresh && !firstRender) {
