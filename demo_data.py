@@ -231,4 +231,5 @@ def demo_plan(now=None):
            dict(t=now - 300, card=cards[1]['id'], title=cards[1]['title'], by='supervisor',
                 what='asked: The build slot is busy for another hour. Run this first instead of #1?')]
     return dict(now=now, cards=cards, log=log, can_edit=False, running=1, cap=3, quiet=[], owner='supervisor', demo=True,
+                uncarded=[dict(holder='nightly-soak', what=['longtest'], since=now - 7200)],
                 next=cards[0]['id'])

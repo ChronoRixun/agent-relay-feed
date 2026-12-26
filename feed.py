@@ -671,6 +671,8 @@ def plan_snapshot(demo=False):
         card['place'] = planboard.place(data, c)
         card['column'] = 'planned'
         card['auto'] = planboard.auto_line(c, now, D.run_live)      # read only: runs are settled by the bridge
+        if c.get('state') in planboard.WAITING + ('working',) and planboard.live_runs(c, D.run_live):
+            card['column'] = 'running'      # a slot is held for it now: shown under Running, its place kept
         if c.get('state') == 'working':
             card['column'] = 'running'
             card['no_news'] = planboard.no_news(c, now, D.run_live)
@@ -707,7 +709,9 @@ def plan_snapshot(demo=False):
                   in ('running', 'starting') and D.effective_status(jd).get('state') not in D.TERMINAL)
     quiet = [q['holder'] for q in (D.quiet_rows(now) if CONFIG['resources'] else []) if q.get('granted')]
     top = planboard.next_card(data)
+    uncarded = [dict(holder=r['holder'], what=r['what'], since=r['since']) for r in D.uncarded_holds(now)]
     return dict(now=now, cards=cards, log=data['log'][-40:], can_edit=bool(CONFIG['feed_pin']), running=running,
+                uncarded=uncarded,
                 next=top['id'] if top else None,
                 cap=CONFIG['queue_max_running'], quiet=quiet, owner=CONFIG['plan_owner'])
 

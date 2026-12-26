@@ -204,6 +204,16 @@ def holding(root, resource, holder, is_job_alive=lambda job: True, now=None):
                   key=lambda e: e.get("slot", 0))
 
 
+def holders(root, is_job_alive=lambda job: True, now=None):
+    """Every live slot: [dict(resource, holder, job, quiet, since)], quiet when it came with a quiet window."""
+    now = time.time() if now is None else now
+    state = load(root)
+    return [dict(resource=name, holder=e.get("holder"), job=bool(e.get("job")), quiet=bool(e.get("quiet")),
+                 since=e.get("t"))
+            for name, entries in state.items() if name not in (WAITING, QUIET_KEY)
+            for e in _live(entries, is_job_alive, now)]
+
+
 def held(root, resource, holder, is_job_alive=lambda job: True, now=None):
     """This holder's (first) slot on the resource, if it has one."""
     return next(iter(holding(root, resource, holder, is_job_alive, now)), None)

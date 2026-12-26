@@ -3080,6 +3080,40 @@ def run_live(resource, holder):
     return bool(leases.holding(DELEGATE_ROOT, resource, holder, job_running))
 
 
+def uncarded_holds(now=None):
+    """Named holders (sessions, scripts) holding slots that no plan card names: [dict(holder, what, since)], the
+    longest held first. Jobs are left out: they are on the board as jobs. A quiet window counts as one hold."""
+    now = time.time() if now is None else now
+    try:
+        plan = planboard.load(DELEGATE_ROOT)
+        carded = {(r.get("resource"), r.get("holder")) for c in plan["cards"] for r in planboard.runs(c)}
+        rows = {}
+        for h in leases.holders(DELEGATE_ROOT, job_running, now):
+            if h["job"] or h["quiet"] or (h["resource"], h["holder"]) in carded:
+                continue
+            row = rows.setdefault(h["holder"], dict(holder=h["holder"], what=[], since=h["since"] or now))
+            if h["resource"] not in row["what"]:
+                row["what"].append(h["resource"])
+            row["since"] = min(row["since"], h["since"] or now)
+        for q in quiet_rows(now):
+            if q.get("granted") and (leases.QUIET, q["holder"]) not in carded and not _worker_job(q["holder"]):
+                row = rows.setdefault(q["holder"], dict(holder=q["holder"], what=[], since=q.get("since") or now))
+                row["what"].append("quiet window")
+    except (OSError, ValueError):
+        return []
+    return sorted(rows.values(), key=lambda r: r["since"])
+
+
+def uncarded_line(now=None):
+    """One line for board and slots, or None."""
+    now = time.time() if now is None else now
+    rows = uncarded_holds(now)
+    if not rows:
+        return None
+    return "RUNNING WITHOUT A CARD: " + ", ".join(
+        f"{r['holder']} ({', '.join(r['what'])}, {fmt_hours(now - r['since'])})" for r in rows)
+
+
 def run_place(resource):
     """Where a slot's work runs, for a card's automatic line: "the main PC (build)", "the build PC (second-pc)", "the main PC (quiet window)"."""
     if resource == leases.QUIET:
@@ -3631,6 +3665,8 @@ def cmd_slots(args):
     out("SLOTS:")
     for line in slot_lines():
         out(line)
+    if uncarded_line():
+        out(uncarded_line())
     warning = unleased_warning()
     if warning:
         out(warning)
@@ -3935,6 +3971,8 @@ def cmd_board(args):
         out(xkiro_line(now))
     plan = planboard.load(DELEGATE_ROOT)
     waiting_cards = planboard.waiting(plan)
+    if uncarded_line(now):
+        out(uncarded_line(now))
     for card in plan["cards"]:
         quiet = planboard.no_news(card, now, run_live)
         if quiet:

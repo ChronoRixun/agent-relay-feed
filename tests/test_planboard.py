@@ -194,7 +194,7 @@ class AutoLineTests(Base):
         card = P.find(P.load(self.td), card["id"])
         self.assertRegex(P.auto_line(card, is_live=D.run_live), r"^last run on the main PC \(build\) \d\d:\d\d to \d\d:\d\d$")
         self.assertEqual(card["status"], "written by hand")                        # never touched
-        self.assertNotIn("run", card)
+        self.assertEqual(P.runs(card), [])
 
     def test_a_remote_slot_and_a_quiet_window_name_their_place(self):
         card = P.add(self.td, "Soak", "s")
@@ -205,6 +205,59 @@ class AutoLineTests(Base):
             code, _ = self.lease("--as", "timing", "quiet", "--max-minutes", "30", "--wait", "0", "--card", timing["id"])
         self.assertEqual(code, 0)
         self.assertIn("running now on the main PC (quiet window)", P.auto_line(P.find(P.load(self.td), timing["id"]), is_live=D.run_live))
+
+    def test_a_card_runs_while_any_of_its_slots_is_held(self):
+        card = P.add(self.td, "Save keeper", "s", session="Release 2")
+        self.lease("--as", "keeper", "second-pc", "--wait", "0", "--card", card["id"], "--hours", "4")   # the game
+        for _ in range(3):                                                                               # builds
+            self.lease("--as", "keeper-build", "build", "--wait", "0", "--card", card["id"])
+            line = P.auto_line(P.find(P.load(self.td), card["id"]), is_live=D.run_live)
+            self.assertIn("the build PC (second-pc)", line)
+            self.assertIn("the main PC (build)", line)
+            with contextlib.redirect_stdout(io.StringIO()):
+                D.cmd_release(D.argparse.Namespace(job=None, holder="keeper-build", resource="build"))
+            line = P.auto_line(P.find(P.load(self.td), card["id"]), is_live=D.run_live)
+            self.assertTrue(line.startswith("running now on the build PC (second-pc) since"), line)   # still running
+        whats = [e["what"] for e in P.load(self.td)["log"] if e["card"] == card["id"]]
+        self.assertEqual(sum(w.startswith("running on") for w in whats), 1)       # one line, not one per build
+        self.assertFalse(any(w.startswith("stopped running") for w in whats))
+        with contextlib.redirect_stdout(io.StringIO()):
+            D.cmd_release(D.argparse.Namespace(job=None, holder="keeper", resource=None))
+        card = P.find(P.load(self.td), card["id"])
+        self.assertTrue(P.auto_line(card, is_live=D.run_live).startswith("last run on the build PC (second-pc)"))
+        self.assertEqual(sum(e["what"].startswith("stopped running") for e in P.load(self.td)["log"]), 1)
+
+    def test_a_card_from_the_one_run_version_is_read_as_one_run(self):
+        card = P.add(self.td, "Old card", "s")
+        with P.editing(self.td) as data:
+            P.find(data, card["id"])["run"] = dict(resource="build", holder="old-run", where="the main PC (build)",
+                                                   since=time.time() - 60, until=time.time() + 3600)
+        self.assertEqual([r["holder"] for r in P.runs(P.find(P.load(self.td), card["id"]))], ["old-run"])
+        self.assertEqual(P.settle_runs(self.td, D.run_live), 1)        # that slot is not held here: it ended
+        card = P.find(P.load(self.td), card["id"])
+        self.assertNotIn("run", card)
+        self.assertEqual(card["last_run"]["holder"], "old-run")
+
+    def test_a_waiting_card_with_a_held_slot_shows_under_running_and_keeps_its_place(self):
+        P.add(self.td, "First", "s")
+        card = P.add(self.td, "Second", "s", session="Release 2")
+        self.lease("--as", "second", "build", "--wait", "0", "--card", card["id"])
+        shown = [c for c in F.plan_snapshot()["cards"] if c["id"] == card["id"]][0]
+        self.assertEqual((shown["column"], shown["place"], shown["state"]), ("running", 2, "planned"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            D.cmd_release(D.argparse.Namespace(job=None, holder="second", resource="build"))
+        shown = [c for c in F.plan_snapshot()["cards"] if c["id"] == card["id"]][0]
+        self.assertEqual((shown["column"], shown["place"]), ("planned", 2))
+
+    def test_slots_held_without_a_card_are_listed(self):
+        card = P.add(self.td, "Carded", "s")
+        self.lease("--as", "with-card", "build", "--wait", "0", "--card", card["id"])
+        self.lease("--as", "evening-run", "second-pc", "--wait", "0", "--hours", "4")
+        rows = D.uncarded_holds()
+        self.assertEqual([(r["holder"], r["what"]) for r in rows], [("evening-run", ["second-pc"])])
+        self.assertRegex(D.uncarded_line(), r"^RUNNING WITHOUT A CARD: evening-run \(second-pc, \d+m\)$")
+        self.assertEqual([u["holder"] for u in F.plan_snapshot()["uncarded"]], ["evening-run"])
+        self.assertIn("RUNNING WITHOUT A CARD: evening-run", self.cli("slots"))
 
     def test_a_bad_card_never_costs_the_slot(self):
         code, text = self.lease("--as", "x", "build", "--wait", "0", "--card", "c-20990101-000000-ffff")
@@ -223,8 +276,8 @@ class AutoLineTests(Base):
             e["t"] -= 4 * 3600                      # it was taken 4 hours ago and ran out an hour ago (3-hour hold)
         (self.td / "leases.json").write_text(json.dumps(state), encoding="utf-8")
         with P.editing(self.td) as data:                 # the card recorded that same grant
-            run = P.find(data, card["id"])["run"]
-            run.update(since=run["since"] - 4 * 3600, until=run["until"] - 4 * 3600)
+            for run in P.find(data, card["id"])["runs"]:
+                run.update(since=run["since"] - 4 * 3600, until=run["until"] - 4 * 3600)
         self.assertEqual(P.settle_runs(self.td, D.run_live), 1)
         card = P.find(P.load(self.td), card["id"])
         self.assertAlmostEqual(card["last_run"]["until"], time.time() - 3600, delta=120)

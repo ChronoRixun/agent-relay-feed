@@ -95,6 +95,7 @@ section.hist div { font-size: 12.5px; color: var(--muted); padding: 2px 0; }
     <div class="col" id="col-look"><h2><span>Needs a look</span><span id="n-look"></span></h2><div class="list"></div></div>
     <div class="col" id="col-done"><h2><span>Done</span><span id="n-done"></span></h2><div class="list"></div></div>
   </div>
+  <div class="m" id="uncarded" style="margin-top:12px"></div>
   <section class="hist"><h2>Recent changes</h2><div id="hist"></div></section>
 </main>
 <script>
@@ -243,6 +244,7 @@ function startedCard(c) {
     if (c.no_news) chips.append(chip('no news for ' + dur(c.no_news), 'warn'));
   }
   else if (c.state === 'done') { chips.append(chip('done ' + ago(c.done_at), 'next')); if (c.done_note) card.append(el('div', 'm', c.done_note)); }
+  else if (c.state === 'planned' || c.state === 'held') chips.append(chip('#' + c.place + ' in Up next' + (c.state === 'held' ? ', held' : '')));
   else if (c.job_state === 'pruned') chips.append(chip('job record pruned'));
   else if (c.column === 'running') chips.append(chip(c.phase ? 'stage: ' + c.phase : c.job_state, 'run'));
   else {
@@ -284,6 +286,8 @@ function render() {
     (snap.quiet.length ? ' · quiet window held by ' + snap.quiet.join(', ') : '') +
     (snap.can_edit ? '' : snap.demo ? ' · invented demo cards' : ' · read-only (set feed_pin to change the plan here)');
   $('addbtn').style.display = snap.can_edit ? '' : 'none';
+  $('uncarded').textContent = (snap.uncarded || []).length ? 'Slots held without a card: ' + snap.uncarded.map(u =>
+    u.holder + ' (' + u.what.join(', ') + ', ' + dur(snap.now - u.since) + ')').join(' · ') : '';
   $('hist').replaceChildren(...snap.log.slice().reverse().slice(0, 20).map(e => el('div', '', ago(e.t) + ' · ' + e.by + ' · ' + (e.title || e.card) + ': ' + e.what)));
 }
 

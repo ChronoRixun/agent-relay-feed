@@ -299,9 +299,12 @@ that is neither held nor a session card: if a relay slot is free, no queued job 
 have a free slot, it sends the card's owner (`plan_owner` unless the card names one) a message with the `run` line that
 starts it, at most once every 30 minutes.
 
-**The automatic line.** `lease <resource> --card <id>` says which card the slot is for. While it is held, the card shows
-`running now on the main PC (build) since 02:27`; once it is released, runs out or its job ends, `last run on the main PC (build)
-02:27 to 03:25`. The machine is `machine_name` ([CONFIG](CONFIG.md#jobs)), or a remote slot's `remote`. The line is
+**The automatic line.** `lease <resource> --card <id>` says which card the slot is for. A card may have several (a
+game run with builds beside it). While any of them is held, the card shows `running now on the main PC (game, build)
+since 02:27`, and on the queue page it sits under *Running* (its place in *Up next* is kept); once the last one is
+released, runs out or its job ends, `last run on the main PC (game) 02:27 to 03:25`. The history notes only when the
+card starts and stops running. `board`, `slots` and the queue page also list slots held without a card
+(`RUNNING WITHOUT A CARD: evening-run (second-pc, 4h 18m)`), leaving out jobs, which are on the board already. The machine is `machine_name` ([CONFIG](CONFIG.md#jobs)), or a remote slot's `remote`. The line is
 the bridge's own, marked as automatic on the page, and never changes a status someone wrote. A card the lease cannot
 be linked to only gets a note before `GRANTED`; the lease stands.
 
