@@ -166,8 +166,9 @@ Mark the resources it takes by default with `"quiet": true` in their config (`"b
   this job: finish everything that does not need it, then end your report with this step listed as NOT RUN ...`.
   Otherwise a worker keeps asking, and paying for each turn, for as long as the window lasts. Named holders such as
   scripts wait as before. `0` turns it off.
-- While it is held, new Codex jobs wait in the queue and start when it ends (`run --ignore-quiet` starts one anyway;
-  the holder's own jobs are not held back). `board` lists them as `behind the quiet window of <holder>`.
+- While it is held, new Codex jobs wait in the queue and start when it ends, given back or run out, even with
+  nobody around (the queue watcher, [CLI](CLI.md)); `run --ignore-quiet` starts one anyway, and the holder's own
+  jobs are not held back. `board` lists them as `behind the quiet window of <holder>`.
 
 ## Programs running without a slot
 

@@ -32,3 +32,6 @@ delegate.AGENTS_ROOT = _ROOT / "agents"
 from pathlib import Path as _Path
 _delegate_test_codex_root = str(_Path(__file__).resolve().parent / 'no-such-codex-sessions')
 delegate_config.CONFIG['codex_sessions_root'] = _delegate_test_codex_root
+# A job left queued starts a small detached queue watcher; no test may leave one running (test_queue_wake turns it on
+# with the spawn faked).
+delegate.QUEUE_WATCH = False

@@ -2226,6 +2226,10 @@ def cmd_run(args):
                 f"{', '.join(quiet)} ends: new Codex jobs wait while one is held (--ignore-quiet starts it now)")
         start_ready()
         if (load_json(jd / "status.json", {}) or {}).get("state") == "queued":
+            try:
+                ensure_queue_watch()        # wakes the queue when the window ends, whoever is around then
+            except OSError:
+                pass
             report(jd)
             return
     else:
@@ -2637,6 +2641,61 @@ def offer_next_card(now=None):
     mailroom.send(DELEGATE_ROOT, owner, "planboard", text, now=now)
     planboard.mark_nudged(DELEGATE_ROOT, card["id"], owner, now)
     return card
+
+
+QUEUE_WATCH_FILE = "queue-watch.json"
+QUEUE_WATCH_MIN_S, QUEUE_WATCH_MAX_S, QUEUE_WATCH_HOURS = 15, 300, 24
+QUEUE_WATCH = True          # the test suite turns it off, so no test leaves a real watcher running
+
+
+def queued_jobs():
+    return [jd for jd in _recent_job_dirs(200) if (load_json(jd / "status.json", {}) or {}).get("state") == "queued"]
+
+
+def queue_watch_step(now=None):
+    """One look of the queue watcher: start what can start, then say how long to sleep (until a held quiet window
+    runs out, within QUEUE_WATCH_MIN_S..MAX_S), or None when nothing is queued any more and it can stop."""
+    try:
+        start_ready()
+    except (OSError, ValueError):
+        pass
+    if not queued_jobs():
+        return None
+    now = time.time() if now is None else now
+    ends = [q["until"] for q in quiet_rows(now) if q.get("granted") and q.get("until")]
+    wait = (min(ends) - now + 2) if ends else 60
+    return max(QUEUE_WATCH_MIN_S, min(QUEUE_WATCH_MAX_S, wait))
+
+
+def ensure_queue_watch():
+    """A job waits in the queue: make sure one small detached watcher wakes the queue when nothing else does (a quiet
+    window that runs out by itself, at night when no session runs `board` or `wait`). It sleeps almost all the time
+    and ends when the queue is empty. Returns how it was started, or None when one already watches."""
+    if not QUEUE_WATCH:
+        return None
+    st = load_json(DELEGATE_ROOT / QUEUE_WATCH_FILE, {}) or {}
+    if st.get("runner_pid") and runner_alive(st):
+        return None
+    return spawn_detached([sys.executable, str(Path(__file__).resolve()), "_queue_watch"], DELEGATE_ROOT)
+
+
+def cmd_queue_watch(args):
+    path = DELEGATE_ROOT / QUEUE_WATCH_FILE
+    me = dict(runner_pid=os.getpid(), started=time.time())
+    save_json(path, me)
+    try:
+        deadline = time.time() + QUEUE_WATCH_HOURS * 3600
+        while time.time() < deadline:
+            wait = queue_watch_step()
+            if wait is None:
+                break
+            time.sleep(wait)
+    finally:
+        if (load_json(path, {}) or {}).get("runner_pid") == me["runner_pid"]:
+            try:
+                path.unlink()
+            except OSError:
+                pass
 
 
 def _start_queued():
@@ -3291,7 +3350,13 @@ def free_slots(holder, resource=None):
             planboard.end_runs(DELEGATE_ROOT, holder, resource)
         except (OSError, ValueError):
             pass
-    return freed, settle_slots()
+    restored = settle_slots()
+    if leases.QUIET in freed:   # however it is given back (release, release quiet, a worker's runner, a job ending)
+        try:
+            start_ready()       # Codex jobs held back by the window start now
+        except (OSError, ValueError):
+            pass
+    return freed, restored
 
 
 BASELINE_RULE = (" Its settings are shared by all holders: the slot saves them before the first holder and puts "
@@ -3502,8 +3567,6 @@ def cmd_release(args):
             out("Nothing to release.")
         for line in restored:
             out(line)
-        if freed and args.resource == leases.QUIET:
-            start_ready()           # Codex jobs held back by the window
     except OSError:
         out("ok: the slot is released for you.")       # sandboxed worker: its runner does it
 
@@ -5002,6 +5065,7 @@ def main():
     spend.add_argument("-n", type=int, default=15)
     spend.set_defaults(fn=cmd_spend)
 
+    sub.add_parser("_queue_watch").set_defaults(fn=cmd_queue_watch)
     rn = sub.add_parser("_runner")
     rn.add_argument("jobdir")
     rn.set_defaults(fn=cmd_runner)

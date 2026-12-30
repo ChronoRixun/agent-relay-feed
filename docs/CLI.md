@@ -61,7 +61,9 @@ python delegate.py cancel <job_id>
 - While a quiet window is held, a new Codex job waits in the queue until it ends (`QUEUED: ... starts when the quiet
   window held by <holder> ends`), so a timing run is not slowed by a Codex start. `--ignore-quiet` starts it at once;
   jobs started by the job that holds the window, and jobs of other backends, are not held back
-  ([SLOTS](SLOTS.md#quiet-windows)).
+  ([SLOTS](SLOTS.md#quiet-windows)). It starts once the window ends, whether it is given back or runs out by itself:
+  while a job is queued, a small detached watcher (`_queue_watch`) sleeps until the window's end, starts what is
+  free to start, and ends when the queue is empty.
 
 ## Stages and the board
 
@@ -140,9 +142,10 @@ dependency is a relay job id, or `agent-<id>` (as shown on the feed) for a Claud
 job starts only if they all ended successfully (done, and not a `fail` or `blocked` verdict); otherwise it is cancelled
 with the reason, and an alert is sent. Queued jobs are stored on disk like any other job, so the plan survives the
 supervising session losing its memory: `board` lists them with what they wait for, and `cancel <job_id>` removes one.
-They are released when a relay job ends and by a running `wait --any`, and no more than `queue_max_running` relay jobs
-(default 3) run at once. A job queued behind a Claude Code subagent is released only while a `wait --any` is running,
-since nothing else is watching.
+They are released when a relay job ends, when a quiet window is given back, by a running `wait --any`, and by the
+queue watcher, which runs only while something is queued and looks again within 15 seconds to 5 minutes (when a quiet
+window ends, at the latest). No more than `queue_max_running` relay jobs (default 3) may be running when a queued job is
+released. That count includes jobs started directly, which never wait for it.
 
 A relay job that fails with a connection error (a dropped stream, a certificate or network error, a 502/503/504) is
 resumed once automatically, as a new job on the same session with the same name; the failed job's report says
