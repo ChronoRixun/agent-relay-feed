@@ -2698,6 +2698,17 @@ def cmd_queue_watch(args):
                 pass
 
 
+QUEUE_JOB_GIB = 1      # what a job just released is counted as using before it shows in the free RAM
+
+
+def queue_memory_ok(floor, just_started=0):
+    """Whether a queued job may be released: at least `floor` GiB of RAM stays free, counting each job released in the
+    same pass as QUEUE_JOB_GIB. Unknown free RAM does not hold the queue back."""
+    import procinfo
+    free = procinfo.free_ram_gib()
+    return free is None or free - QUEUE_JOB_GIB * (just_started + 1) >= floor
+
+
 def _start_queued():
     dirs = _recent_job_dirs(200)
     queued = [jd for jd in dirs if (load_json(jd / "status.json", {}) or {}).get("state") == "queued"]
@@ -2707,6 +2718,7 @@ def _start_queued():
     with leases.locked(DELEGATE_ROOT):          # one starter at a time
         running = sum(1 for jd in dirs if (load_json(jd / "status.json", {}) or {}).get("state") in ("running", "starting")
                       and effective_status(jd).get("state") not in TERMINAL)
+        floor = CONFIG["queue_min_free_gib"]
         for jd in sorted(queued):
             st = load_json(jd / "status.json", {}) or {}
             if st.get("state") != "queued":
@@ -2726,6 +2738,8 @@ def _start_queued():
                 continue
             if running >= CONFIG["queue_max_running"] or quiet_blocks(meta):
                 continue
+            if floor and not queue_memory_ok(floor, len(started)):
+                break           # not enough RAM free: the rest wait for the next look
             save_json(jd / "status.json", dict(state="starting", started=time.time(), queued=st.get("queued")))
             journal(jd, "released", ", ".join(deps))
             spawn_runner(jd, meta)

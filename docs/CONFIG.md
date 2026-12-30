@@ -71,7 +71,8 @@ See [FEED](FEED.md#alerts).
 | `compiler_processes` | `["cc1plus", "cl", "ninja", "make", "msbuild"]` | Programs that `slots` and `board` report when they run while nobody holds the `build` resource ([SLOTS](SLOTS.md#programs-running-without-a-slot)). |
 | `checkpoint_minutes` | `10` | Minutes before a job's time limit at which the worker is told to wrap up; `0` = no warning. |
 | `ask_wait_seconds` | `240` | How long one worker `ask` command waits for an answer before telling the worker to run it again. Keep it under the longest time the agent's shell tool lets one command run. |
-| `queue_max_running` | `3` | Queued jobs start only while fewer relay jobs than this are running. |
+| `queue_max_running` | `3` | Queued jobs (`--after`, or Codex jobs held back by a quiet window) start only while fewer relay jobs than this are running; jobs started directly count too, but never wait for it. |
+| `queue_min_free_gib` | `0` | Queued jobs start only while at least this much RAM (GiB) stays free, counting each job released in the same look as 1 GiB; `0` = no floor. |
 | `job_retention_days` | `0` | Finished jobs older than this many days are pruned once a day, in the background, when `run` starts a job; `0` = never. What is kept is in [CLI](CLI.md#old-jobs-prune-and-keep); `prune --days N` runs it by hand. |
 | `machine_name` | `"this PC"` | What plan cards call this machine in their automatic line (`running now on the main PC since 02:27`). |
 | `plan_owner` | `"supervisor"` | The session told when the plan board's next card can start (the name it waits under with `wait --any --owner <name> --listen`); a card's own `--owner` wins. See [CLI](CLI.md#the-plan-board-plan). |

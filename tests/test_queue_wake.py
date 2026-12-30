@@ -83,6 +83,31 @@ class ReleaseWakesTests(Base):
         self.assertEqual(self.spawned, ["j-after-quiet"])
 
 
+class LimitTests(Base):
+    def test_up_to_the_limit_and_only_while_the_memory_floor_holds(self):
+        for n in range(4):
+            self.queued(f"j-{n}")
+        with patch.dict(D.CONFIG, queue_max_running=6, queue_min_free_gib=16), \
+                patch("procinfo.free_ram_gib", return_value=18.5):
+            D.start_ready()
+        self.assertEqual(self.spawned, ["j-0", "j-1"])          # 18.5 - 1 >= 16, 18.5 - 2 >= 16, 18.5 - 3 < 16
+        with patch.dict(D.CONFIG, queue_max_running=6, queue_min_free_gib=16), \
+                patch("procinfo.free_ram_gib", return_value=None):
+            D.start_ready()                                     # unknown: does not hold the queue back
+        self.assertEqual(self.spawned, ["j-0", "j-1", "j-2", "j-3"])
+
+    def test_the_limit_counts_every_running_job(self):
+        for n in range(3):
+            self.job(f"r-{n}", state="running", runner_pid=os.getpid())
+        self.queued("j-wait")
+        with patch.dict(D.CONFIG, queue_max_running=3), patch.object(D, "runner_alive", lambda st: True):
+            D.start_ready()
+            self.assertEqual(self.spawned, [])
+        with patch.dict(D.CONFIG, queue_max_running=6), patch.object(D, "runner_alive", lambda st: True):
+            D.start_ready()
+        self.assertEqual(self.spawned, ["j-wait"])
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

@@ -57,8 +57,9 @@ DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 plan_owner="supervisor",
                 # What this machine is called on plan cards ("running now on the main PC since 02:27").
                 machine_name="this PC",
-                # Queued jobs (run --after) start only while fewer than this many relay jobs run.
-                queue_max_running=3,
+                # Queued jobs (run --after, or held back by a quiet window) start only while fewer than this many
+                # relay jobs run, and while at least queue_min_free_gib of RAM stays free (0 = no floor).
+                queue_max_running=3, queue_min_free_gib=0,
                 # How many times a job that died of a connection error is resumed on its own (0 = never).
                 auto_resume=1,
                 # Alerts when a job needs an answer or ends (see notify.py); off while `notify` is empty.
@@ -112,6 +113,8 @@ def _valid(key, value):
         return isinstance(value, str)
     if key == "feed_pin":
         return isinstance(value, str) and (value == "" or len(value) >= 4)
+    if key == "queue_min_free_gib":
+        return type(value) in (int, float) and 0 <= value <= 1024
     if key in ("queue_max_running", "auto_resume"):
         return type(value) is int and (1 <= value <= 16 if key == "queue_max_running" else 0 <= value <= 3)
     if key == "machine_name":
