@@ -101,8 +101,6 @@ PROFILES = {
     "kimi-k31-pro": dict(backend="kimi", model="kimi-code/k3.1-pro", effort="max",
                          label="Kimi K3.1 Pro"),
     # Nous Portal models, run by the Kimi CLI and billed to Nous credits (see nous.py)
-    "nous-deepseek-pro": dict(backend="kimi", provider="nous", model="nous/deepseek-v4-pro", effort="high",
-                              label="DeepSeek V4 Pro (Nous)"),
     "nous-deepseek-flash": dict(backend="kimi", provider="nous", model="nous/deepseek-v4.1-flash", effort="high",
                                 label="DeepSeek V4.1 Flash (Nous)"),
     "nous-deepseek-flash-1214": dict(backend="kimi", provider="nous", model="nous/deepseek-v4.1-flash-1214",
@@ -163,6 +161,8 @@ RETIRED_PROFILES = {
     "xkiro-deepseek-flash": "xKiro needs a paid plan for it after all; use nous-deepseek-flash, or xkiro-qwen-max for free",
     "xkiro-glm53-flash": "xKiro needs a paid plan for it after all; use nous-glm53-flash, or xkiro-qwen-max for free",
     "xkiro-qwen-coder": "xKiro breaks its tool calls on real jobs; use xkiro-qwen-max or xkiro-muse-ember for free",
+    "nous-deepseek-pro": ("removed by the owner on 2026-12-30: in side-by-side runs it cost more and took longer than "
+                          "nous-deepseek-flash for the same result; use nous-deepseek-flash"),
 }
 
 HOME = Path.home()

@@ -55,11 +55,10 @@ tools.
 ## Models from Nous Portal
 
 [Nous Portal](https://portal.nousresearch.com/models) sells access to many model families through one
-OpenAI-compatible API, billed to Nous credits. Fifteen of them are profiles here, each run by the Kimi CLI:
+OpenAI-compatible API, billed to Nous credits. Fourteen of them are profiles here, each run by the Kimi CLI:
 
 | Profile | Model | Suited to |
 |---|---|---|
-| `nous-deepseek-pro` | DeepSeek V4 Pro | implementation, scripts, second opinions |
 | `nous-deepseek-flash` | DeepSeek V4.1 Flash | cheap bulk and routine work |
 | `nous-deepseek-flash-1214` | DeepSeek V4.1 Flash 1214 (Dec 14 update) | the same work, cheaper still; on trial |
 | `nous-mimo-pro` | Xiaomi MiMo V2.6 Pro | long investigations (cached input is nearly free) |
@@ -264,7 +263,6 @@ All forty-two relay variants come from one template:
 | `claude-api-opus-med` | `claude-api-opus-med` | medium |
 | `claude-api-sonnet` | `claude-api-sonnet` | high |
 | `claude-api-haiku` | `claude-api-haiku` | medium |
-| `nous-deepseek-pro` | `nous-deepseek-pro` | high |
 | `nous-deepseek-flash` | `nous-deepseek-flash` | high |
 | `nous-deepseek-flash-1214` | `nous-deepseek-flash-1214` | high |
 | `nous-mimo-pro` | `nous-mimo-pro` | default |
@@ -286,8 +284,10 @@ All forty-two relay variants come from one template:
 | `agy-carbon` | `agy-carbon` | high |
 | `agy-orchestrator` | `agy-orchestrator` | high |
 
-Retired profiles (`gpt-terra-med`, `gpt-terra-high`, `nous-gemini-argon`) are refused by `run` with the name to use
-instead. Plugin installs prefix the relays with `agent-relay-feed:`. These labels are configured profiles, not promises of model
+Retired profiles (`gpt-terra-med`, `gpt-terra-high`, `nous-gemini-argon`, `nous-deepseek-pro`) are refused by `run`
+with the name to use instead; their finished jobs stay readable, and the Nous price table keeps DeepSeek V4 Pro so old
+spend is still counted right. `nous-deepseek-pro` went on 2026-12-30: in side-by-side runs it cost more and took longer
+than `nous-deepseek-flash` for the same result. Plugin installs prefix the relays with `agent-relay-feed:`. These labels are configured profiles, not promises of model
 availability; check `profiles` before the first delegation. How to install them is in [INSTALL](INSTALL.md).
 
 ## Adding a profile

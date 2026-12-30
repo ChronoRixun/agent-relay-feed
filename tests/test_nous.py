@@ -165,6 +165,12 @@ class NousRunTests(unittest.TestCase):
             self.run_job(profile='gpt-terra-high')
         self.assertIn('gpt-sol62-high', str(caught.exception.code))
         self.assertNotIn('gpt-terra-high', D.PROFILES)
+        with self.assertRaises(SystemExit) as caught:     # a clear refusal, never a quiet switch to another model
+            self.run_job(profile='nous-deepseek-pro')
+        self.assertIn('removed by the owner on 2026-12-30', str(caught.exception.code))
+        self.assertIn('use nous-deepseek-flash', str(caught.exception.code))
+        self.assertNotIn('nous-deepseek-pro', D.PROFILES)
+        self.assertNotIn('nous-deepseek-pro', [s['name'] for s in I.SPECS])
 
     def test_meta_has_its_own_kimi_home_prices_and_default_cap(self):
         jd, meta = self.run_job()

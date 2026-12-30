@@ -35,7 +35,6 @@ Select one of the plugin agents using its full namespaced name:
 | `agent-relay-feed:claude-api-opus-med` | Claude API credits | medium |
 | `agent-relay-feed:claude-api-sonnet` | Claude API credits | high |
 | `agent-relay-feed:claude-api-haiku` | Claude API credits | medium |
-| `agent-relay-feed:nous-deepseek-pro` | Nous Portal credits (Kimi CLI) | high |
 | `agent-relay-feed:nous-deepseek-flash` | Nous Portal credits (Kimi CLI) | high |
 | `agent-relay-feed:nous-mimo-pro` | Nous Portal credits (Kimi CLI) | default |
 | `agent-relay-feed:nous-mimo-flash` | Nous Portal credits (Kimi CLI) | default |

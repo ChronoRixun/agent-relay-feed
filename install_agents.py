@@ -46,10 +46,6 @@ SPECS = [
     dict(name="claude-api-sonnet", profile="claude-api-sonnet"),
     dict(name="claude-api-haiku", profile="claude-api-haiku"),
     # Nous Portal models: other model families, billed to Nous credits
-    dict(name="nous-deepseek-pro", profile="nous-deepseek-pro",
-         about="DeepSeek V4 Pro: strong, cheap coding model from another family; can drift on very long tool "
-               "chains and write plausible-but-wrong code, so ask for tests. Good for implementation, scripts "
-               "and second opinions; not the hardest reverse engineering."),
     dict(name="nous-deepseek-flash", profile="nous-deepseek-flash",
          about="DeepSeek V4.1 Flash: very cheap workhorse for bulk and routine work (gate runs, scripted chores, "
                "log triage, simple fixes)."),
