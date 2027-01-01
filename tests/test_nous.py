@@ -282,10 +282,18 @@ class NousRunTests(unittest.TestCase):
         self.assertIn('CLEARED', out.getvalue())
         self.run_job()                                               # paid jobs start again
 
-    def test_the_hold_ends_when_the_month_turns_and_other_failures_do_not_set_it(self):
-        D.mark_nous_credit_out('j-old', now=time.mktime((2026, 11, 30, 23, 0, 0, 0, 0, -1)))
-        self.assertIsNone(D.nous_credit_out(now=time.mktime((2026, 12, 1, 9, 0, 0, 0, 0, -1))))
-        self.assertTrue(D.nous_credit_out(now=time.mktime((2026, 11, 30, 23, 30, 0, 0, 0, -1))))
+    def test_the_hold_ends_on_the_renewal_day_and_other_failures_do_not_set_it(self):
+        at = lambda *ymdh: time.mktime((*ymdh, 0, 0, 0, 0, -1))
+        D.mark_nous_credit_out('j-old', now=at(2026, 12, 30, 12))
+        self.assertTrue(D.nous_credit_out(now=at(2026, 12, 31, 23)))       # renews on the 1st by default
+        self.assertIsNone(D.nous_credit_out(now=at(2027, 1, 1, 0) + 1))
+        with patch.dict(D.CONFIG, nous_credit_renew_day=4):                 # this account renews on the 4th
+            self.assertTrue(D.nous_credit_out(now=at(2027, 1, 3, 23)))
+            self.assertIn('01-04', D.nous_credit_text(D.nous_credit_out(now=at(2027, 1, 2, 9))))
+            self.assertIsNone(D.nous_credit_out(now=at(2027, 1, 4, 0) + 1))
+            D.mark_nous_credit_out('j-early', now=at(2027, 1, 2, 8))         # before the 4th: renews that same month
+            self.assertEqual(D.nous_credit_renewal(at(2027, 1, 2, 8)), at(2027, 1, 4, 0))
+            self.assertEqual(D.nous_credit_renewal(at(2027, 1, 4, 8)), at(2027, 2, 4, 0))
         for text in ('provider.api_error: 402 status code (no body)', 'HTTP 402 Payment Required',
                      'insufficient credit on this account'):
             self.assertTrue(D.NOUS_NO_CREDIT.search(text), text)

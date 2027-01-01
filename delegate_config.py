@@ -29,6 +29,9 @@ DEFAULTS = dict(path_shortening=[], watched_processes=[], feed_port=8765,
                 # Nous Portal models (see nous.py): key file, a monthly budget that stops new jobs once
                 # reached (0 = none), and the default spend cap of one job (run --max-usd overrides it).
                 nous_api_key_file="~/.claude/delegate/nous-api-key.txt", nous_monthly_usd=0, nous_max_usd_per_job=3.0,
+                # Day of the month the Nous account's credit renews: a 402 (credits used up) holds paid Nous
+                # jobs until then, or until `nous-credit --clear`.
+                nous_credit_renew_day=1,
                 # free xKiro models (see xkiro.py): key file and a per-job token cap
                 xkiro_api_key_file="~/.claude/delegate/xkiro-api-key.txt", xkiro_max_tokens_per_job=3000000,
                 # Windows: when the caller's job object refuses breakaway, start runners through WMI so
@@ -127,6 +130,8 @@ def _valid(key, value):
         return type(value) is int and 0 <= value <= 3600000
     if key in ("claude_agents_enabled", "codex_agents_enabled"):
         return type(value) is bool
+    if key == "nous_credit_renew_day":
+        return type(value) is int and 1 <= value <= 28
     if key in ("nous_monthly_usd", "nous_max_usd_per_job"):
         return type(value) in (int, float) and math.isfinite(value) and value >= 0
     if key == "codex_sessions_root":

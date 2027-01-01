@@ -89,8 +89,8 @@ total, and with `nous_monthly_usd` set, `run` refuses new Nous jobs once the mon
 counts only the relay's own jobs, so the account can run dry first (other use of the same account): when Nous Portal
 answers 402 (Payment Required), the job's report starts with `NOUS CREDITS USED UP`, and `run` holds new paid Nous jobs
 before they start, saying when and in which job it happened. `board` says so on its Nous line. After a top-up,
-`python delegate.py nous-credit --clear` lets them start again; the hold also ends when the calendar month turns (if the
-account is still empty, the next job's 402 records it again). Free promotions still start. Like the other
+`python delegate.py nous-credit --clear` lets them start again; the hold also ends on the day the account's credit
+renews, `nous_credit_renew_day` (default 1; if the account is still empty, the next job's 402 records it again). Free promotions still start. Like the other
 Kimi profiles, these run without a sandbox: `read` and `write` are instructions, not enforced limits.
 
 ## Free models from xKiro

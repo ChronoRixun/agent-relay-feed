@@ -1555,7 +1555,8 @@ def finalize(jd, meta, status, state, rc, extra_errors=()):
             pass
         errors.insert(0, "NOUS CREDITS USED UP: Nous Portal answered 402 (Payment Required): the account has no "
                          "credit left, so the job stopped. New Nous jobs are held until the credit is back "
-                         "(python delegate.py nous-credit --clear after a top-up; it clears itself when the month turns)")
+                         "(python delegate.py nous-credit --clear after a top-up; it clears itself on the renewal day, "
+                         "config nous_credit_renew_day)")
     status.update(state=state, exit_code=rc, finished=time.time(),
                   session_id=session or status.get("session_id") or meta.get("resume_session"),
                   errors=errors[-5:])
@@ -4778,21 +4779,32 @@ def mark_nous_credit_out(job, now=None):
     save_json(DELEGATE_ROOT / NOUS_CREDIT_FILE, dict(t=time.time() if now is None else now, job=job))
 
 
+def nous_credit_renewal(t):
+    """When the credit renews after a 402 at t: the next nous_credit_renew_day (00:00 local time)."""
+    day = min(28, max(1, int(CONFIG["nous_credit_renew_day"])))
+    lt = time.localtime(t)
+    year, month = (lt.tm_year, lt.tm_mon) if lt.tm_mday < day else (
+        (lt.tm_year + 1, 1) if lt.tm_mon == 12 else (lt.tm_year, lt.tm_mon + 1))
+    return time.mktime((year, month, day, 0, 0, 0, 0, 0, -1))
+
+
 def nous_credit_out(now=None):
-    """The 402 on record ({t, job}), or None: none, cleared, or from an earlier calendar month (the month's new
-    credit; if the account is still empty, the next job's 402 records it again)."""
+    """The 402 on record ({t, job, renews}), or None: none, cleared, or the renewal day has come since (the account's
+    new credit; if it is still empty, the next job's 402 records it again)."""
     rec = load_json(DELEGATE_ROOT / NOUS_CREDIT_FILE, {}) or {}
     if not rec.get("t"):
         return None
     now = time.time() if now is None else now
-    return rec if time.strftime("%Y-%m", time.localtime(rec["t"])) == time.strftime("%Y-%m", time.localtime(now)) else None
+    renews = nous_credit_renewal(rec["t"])
+    return dict(rec, renews=renews) if now < renews else None
 
 
 def nous_credit_text(rec):
     return (f"Nous Portal credits are used up: it answered 402 (Payment Required) at "
             f"{time.strftime('%m-%d %H:%M', time.localtime(rec['t']))} (job {rec.get('job')}). Paid Nous jobs are held "
             "until the credit is back: after a top-up run `python delegate.py nous-credit --clear`; it clears itself "
-            "when the month turns. Free models still run (xkiro-qwen-max, agy-hydrogen)")
+            f"when the credit renews on {time.strftime('%m-%d', time.localtime(rec['renews']))} (config "
+            "nous_credit_renew_day). Free models still run (xkiro-qwen-max, agy-hydrogen)")
 
 
 def cmd_nous_credit(args):
@@ -4815,8 +4827,9 @@ def nous_line(now=None):
     shown = f"{spent:.2f}" if spent >= 0.1 or not spent else f"{spent:.3f}"     # a few cents still shows
     out_at = nous_credit_out(now)
     return (f"NOUS PORTAL: ${shown} this month" + (f" of ${budget:g} ({100 * spent / budget:.0f}%)" if budget else "")
-            + (f"; CREDITS USED UP since {time.strftime('%m-%d %H:%M', time.localtime(out_at['t']))}: new Nous jobs "
-               "are held (nous-credit --clear after a top-up)" if out_at else ""))
+            + (f"; CREDITS USED UP since {time.strftime('%m-%d %H:%M', time.localtime(out_at['t']))}: paid Nous jobs "
+               f"are held until {time.strftime('%m-%d', time.localtime(out_at['renews']))} (nous-credit --clear after "
+               "a top-up)" if out_at else ""))
 
 
 def spend_line(spend):
