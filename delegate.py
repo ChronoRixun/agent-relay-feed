@@ -113,8 +113,6 @@ PROFILES = {
                             label="Qwen3.8 Flash (Nous)"),
     "nous-qwen-max": dict(backend="kimi", provider="nous", model="nous/qwen4-max", effort="high",
                           label="Qwen4 Max (Nous)"),
-    "nous-qwen-max-free": dict(backend="kimi", provider="nous", model="nous/qwen4-max-free", effort="high",
-                               label="Qwen4 Max free promo (Nous)"),
     "nous-glm54": dict(backend="kimi", provider="nous", model="nous/glm-5.4", effort="high",
                        label="GLM 5.4 (Nous)"),
     "nous-glm53": dict(backend="kimi", provider="nous", model="nous/glm-5.3", effort="high",
@@ -163,6 +161,8 @@ RETIRED_PROFILES = {
     "xkiro-qwen-coder": "xKiro breaks its tool calls on real jobs; use xkiro-qwen-max or xkiro-muse-ember for free",
     "nous-deepseek-pro": ("removed by the owner on 2026-12-30: in side-by-side runs it cost more and took longer than "
                           "nous-deepseek-flash for the same result; use nous-deepseek-flash"),
+    "nous-qwen-max-free": ("the free promotion ended (Nous Portal has answered 404 for it since 2026-12-28); use "
+                           "xkiro-qwen-max for free, or nous-qwen-max (paid)"),
 }
 
 HOME = Path.home()
@@ -1547,6 +1547,15 @@ def finalize(jd, meta, status, state, rc, extra_errors=()):
     save_json(jd / "result.json", checked)
     status.update(verdict=checked["verdict"], flags=checked["flags"])
     errors = list(extra_errors) + errors
+    if meta.get("provider") == "nous" and state == "failed" and NOUS_NO_CREDIT.search(
+            " ".join(errors) + " " + read_text(jd / "stderr.log")[-4000:]):
+        try:
+            mark_nous_credit_out(jd.name)
+        except OSError:
+            pass
+        errors.insert(0, "NOUS CREDITS USED UP: Nous Portal answered 402 (Payment Required): the account has no "
+                         "credit left, so the job stopped. New Nous jobs are held until the credit is back "
+                         "(python delegate.py nous-credit --clear after a top-up; it clears itself when the month turns)")
     status.update(state=state, exit_code=rc, finished=time.time(),
                   session_id=session or status.get("session_id") or meta.get("resume_session"),
                   errors=errors[-5:])
@@ -2113,6 +2122,9 @@ def cmd_run(args):
         if budget and spent >= budget and not nous.free_now(prof["model"]):
             sys.exit(f"error: Nous Portal spend this month is ${spent:.2f}, at or over the ${budget:g} budget "
                      "(config key nous_monthly_usd); not starting")
+        out_at = nous_credit_out()
+        if out_at and not nous.free_now(prof["model"]):
+            sys.exit("error: " + nous_credit_text(out_at) + "; not starting")
     elif prof.get("provider") == "xkiro":
         if args.approved or args.max_usd is not None:
             sys.exit("error: --approved and --max-usd do not apply to xKiro profiles (free models; --max-tokens caps them)")
@@ -4757,12 +4769,54 @@ def xkiro_line(now=None):
     return f"XKIRO: {used / 1e6:.1f}M tokens this month on free models (daily free quota, then bonus tokens)" if used else ""
 
 
+NOUS_CREDIT_FILE = "nous-credit-out.json"
+NOUS_NO_CREDIT = re.compile(r"\b402\b[^\n]{0,40}status code|status code[^\n]{0,10}\b402\b|payment required|insufficient (?:credit|balance|funds)", re.I)
+
+
+def mark_nous_credit_out(job, now=None):
+    """Nous Portal answered 402: the account is out of credit. Remembered, so new jobs are held before they start."""
+    save_json(DELEGATE_ROOT / NOUS_CREDIT_FILE, dict(t=time.time() if now is None else now, job=job))
+
+
+def nous_credit_out(now=None):
+    """The 402 on record ({t, job}), or None: none, cleared, or from an earlier calendar month (the month's new
+    credit; if the account is still empty, the next job's 402 records it again)."""
+    rec = load_json(DELEGATE_ROOT / NOUS_CREDIT_FILE, {}) or {}
+    if not rec.get("t"):
+        return None
+    now = time.time() if now is None else now
+    return rec if time.strftime("%Y-%m", time.localtime(rec["t"])) == time.strftime("%Y-%m", time.localtime(now)) else None
+
+
+def nous_credit_text(rec):
+    return (f"Nous Portal credits are used up: it answered 402 (Payment Required) at "
+            f"{time.strftime('%m-%d %H:%M', time.localtime(rec['t']))} (job {rec.get('job')}). Paid Nous jobs are held "
+            "until the credit is back: after a top-up run `python delegate.py nous-credit --clear`; it clears itself "
+            "when the month turns. Free models still run (xkiro-qwen-max, agy-hydrogen)")
+
+
+def cmd_nous_credit(args):
+    path = DELEGATE_ROOT / NOUS_CREDIT_FILE
+    if args.clear:
+        try:
+            path.unlink()
+            out("CLEARED: paid Nous jobs may start again; if the account is still empty, the next one records it again.")
+        except FileNotFoundError:
+            out("Nothing to clear: no used-up credit is on record.")
+        return
+    rec = nous_credit_out()
+    out(nous_credit_text(rec) if rec else "NOUS CREDIT: no used-up credit on record; paid Nous jobs may start.")
+
+
 def nous_line(now=None):
     spent, budget = nous.month_spend(DELEGATE_ROOT, now), CONFIG["nous_monthly_usd"]
     if not (spent or budget):
         return ""
     shown = f"{spent:.2f}" if spent >= 0.1 or not spent else f"{spent:.3f}"     # a few cents still shows
-    return f"NOUS PORTAL: ${shown} this month" +(f" of ${budget:g} ({100 * spent / budget:.0f}%)" if budget else "")
+    out_at = nous_credit_out(now)
+    return (f"NOUS PORTAL: ${shown} this month" + (f" of ${budget:g} ({100 * spent / budget:.0f}%)" if budget else "")
+            + (f"; CREDITS USED UP since {time.strftime('%m-%d %H:%M', time.localtime(out_at['t']))}: new Nous jobs "
+               "are held (nous-credit --clear after a top-up)" if out_at else ""))
 
 
 def spend_line(spend):
@@ -5079,6 +5133,10 @@ def main():
     spend.add_argument("-n", type=int, default=15)
     spend.set_defaults(fn=cmd_spend)
 
+    nc = sub.add_parser("nous-credit", help="whether Nous Portal credits are used up (a 402 holds paid Nous jobs); "
+                                            "--clear after a top-up")
+    nc.add_argument("--clear", action="store_true")
+    nc.set_defaults(fn=cmd_nous_credit)
     sub.add_parser("_queue_watch").set_defaults(fn=cmd_queue_watch)
     rn = sub.add_parser("_runner")
     rn.add_argument("jobdir")

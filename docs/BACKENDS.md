@@ -55,7 +55,7 @@ tools.
 ## Models from Nous Portal
 
 [Nous Portal](https://portal.nousresearch.com/models) sells access to many model families through one
-OpenAI-compatible API, billed to Nous credits. Fourteen of them are profiles here, each run by the Kimi CLI:
+OpenAI-compatible API, billed to Nous credits. Thirteen of them are profiles here, each run by the Kimi CLI:
 
 | Profile | Model | Suited to |
 |---|---|---|
@@ -65,7 +65,6 @@ OpenAI-compatible API, billed to Nous credits. Fourteen of them are profiles her
 | `nous-mimo-flash` | Xiaomi MiMo V2.6 Flash | cheap chores and quick reads of large inputs |
 | `nous-qwen-flash` | Qwen3.8 Flash | cheap routine coding, a quick look from another family |
 | `nous-qwen-max` | Qwen4 Max | harder coding and second opinions from another family |
-| `nous-qwen-max-free` | Qwen4 Max (free promotion) | the same, at no cost while the promotion lasts |
 | `nous-glm54` | Z.ai GLM 5.4 | long-horizon coding, a different-family opinion |
 | `nous-glm53` | Z.ai GLM 5.3 | the same, cheaper |
 | `nous-glm53-flash` | Z.ai GLM 5.3 Flash | cheap routine coding and chores |
@@ -83,10 +82,15 @@ continue in the same Kimi home.
 
 Spend is measured, not guessed: the Kimi CLI records the tokens of every model call in its session files, and the
 runner prices them with the Portal's live per-token prices (read from its public model list when the job starts,
-including the cheaper cached-input price). A free promotion such as `nous-qwen-max-free` is metered the same way at its live price of $0, so it adds nothing to the month; the monthly budget does not stop it while the live price list says it is free. If that list cannot be read, it is counted at the paid model's prices. It checks every 5 seconds and stops the job when it passes its cap, which is
+including the cheaper cached-input price). A free promotion (a `:free` model that Nous Portal offers for a while) is metered the same way at its live price of $0, so it adds nothing to the month; the monthly budget does not stop it while the live price list says it is free. If that list cannot be read, it is counted at the paid model's prices. It checks every 5 seconds and stops the job when it passes its cap, which is
 `nous_max_usd_per_job` (default $3) unless `--max-usd` sets another; a job can end slightly over the cap by the cost of
 its last model call. Finished jobs go into `nous-ledger.jsonl`, `board`, the feed and the digest show the month's
-total, and with `nous_monthly_usd` set, `run` refuses new Nous jobs once the month's spend reaches it. Like the other
+total, and with `nous_monthly_usd` set, `run` refuses new Nous jobs once the month's spend reaches it. That budget
+counts only the relay's own jobs, so the account can run dry first (other use of the same account): when Nous Portal
+answers 402 (Payment Required), the job's report starts with `NOUS CREDITS USED UP`, and `run` holds new paid Nous jobs
+before they start, saying when and in which job it happened. `board` says so on its Nous line. After a top-up,
+`python delegate.py nous-credit --clear` lets them start again; the hold also ends when the calendar month turns (if the
+account is still empty, the next job's 402 records it again). Free promotions still start. Like the other
 Kimi profiles, these run without a sandbox: `read` and `write` are instructions, not enforced limits.
 
 ## Free models from xKiro
@@ -269,7 +273,6 @@ All forty-two relay variants come from one template:
 | `nous-mimo-flash` | `nous-mimo-flash` | default |
 | `nous-qwen-flash` | `nous-qwen-flash` | default |
 | `nous-qwen-max` | `nous-qwen-max` | high |
-| `nous-qwen-max-free` | `nous-qwen-max-free` | high |
 | `nous-glm54` | `nous-glm54` | high |
 | `nous-glm53` | `nous-glm53` | high |
 | `nous-glm53-flash` | `nous-glm53-flash` | high |
@@ -284,10 +287,11 @@ All forty-two relay variants come from one template:
 | `agy-carbon` | `agy-carbon` | high |
 | `agy-orchestrator` | `agy-orchestrator` | high |
 
-Retired profiles (`gpt-terra-med`, `gpt-terra-high`, `nous-gemini-argon`, `nous-deepseek-pro`) are refused by `run`
-with the name to use instead; their finished jobs stay readable, and the Nous price table keeps DeepSeek V4 Pro so old
-spend is still counted right. `nous-deepseek-pro` went on 2026-12-30: in side-by-side runs it cost more and took longer
-than `nous-deepseek-flash` for the same result. Plugin installs prefix the relays with `agent-relay-feed:`. These labels are configured profiles, not promises of model
+Retired profiles (`gpt-terra-med`, `gpt-terra-high`, `nous-gemini-argon`, `nous-deepseek-pro`, `nous-qwen-max-free`)
+are refused by `run` with the name to use instead; their finished jobs stay readable, and the Nous price table keeps
+their models so old spend is still counted right. `nous-deepseek-pro` went on 2026-12-30: in side-by-side runs it cost
+more and took longer than `nous-deepseek-flash` for the same result. `nous-qwen-max-free` went the same day: its free
+promotion ended, and Nous Portal has answered 404 for it since 2026-12-28. Plugin installs prefix the relays with `agent-relay-feed:`. These labels are configured profiles, not promises of model
 availability; check `profiles` before the first delegation. How to install them is in [INSTALL](INSTALL.md).
 
 ## Adding a profile

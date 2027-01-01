@@ -419,10 +419,11 @@ report that only exists in a final message can be put on disk without any quotin
 ```sh
 python delegate.py spend -n 5          # recorded Claude API spend, with the last five jobs
 python delegate.py digest --hours 12   # what finished while you were away
+python delegate.py nous-credit         # whether a 402 from Nous Portal holds paid Nous jobs; --clear after a top-up
 ```
 
 `board`, the feed and mission control show the Claude API spend recorded this calendar month, against
-`claude_api_monthly_usd` if you set one, and the month's Nous spend against `nous_monthly_usd`. Other providers' quotas
+`claude_api_monthly_usd` if you set one, and the month's Nous spend against `nous_monthly_usd` (and `CREDITS USED UP` once Nous Portal answered 402). Other providers' quotas
 are not visible to this tool. Costs and caps per backend are in [BACKENDS](BACKENDS.md).
 
 `digest` sorts what finished into what is waiting for an answer, what needs a look (failed or flagged), what is yours

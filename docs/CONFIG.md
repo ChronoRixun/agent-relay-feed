@@ -103,7 +103,7 @@ See [FEED](FEED.md#alerts).
 | `nous_max_usd_per_job` | `3.0` | Spend cap of one Nous job unless `run --max-usd` sets another; `0` = no cap. |
 | `xkiro_api_key_file` | `~/.claude/delegate/xkiro-api-key.txt` | File holding only your xKiro API key. |
 | `xkiro_max_tokens_per_job` | `3000000` | Token cap of one xKiro job unless `run --max-tokens` sets another; `0` = no cap. |
-| `nous_monthly_usd` | `0` | Nous Portal budget for the calendar month; new Nous jobs are refused once it is reached. `0` = no budget. |
+| `nous_monthly_usd` | `0` | Nous Portal budget for the calendar month; new Nous jobs are refused once it is reached. `0` = no budget. It counts only the relay's own jobs; a 402 from Nous Portal (credits used up) holds paid Nous jobs by itself, see [BACKENDS](BACKENDS.md). |
 
 ## Claude Code subagents
 

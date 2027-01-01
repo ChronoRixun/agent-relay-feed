@@ -40,7 +40,6 @@ Select one of the plugin agents using its full namespaced name:
 | `agent-relay-feed:nous-mimo-flash` | Nous Portal credits (Kimi CLI) | default |
 | `agent-relay-feed:nous-qwen-flash` | Nous Portal credits (Kimi CLI) | default |
 | `agent-relay-feed:nous-qwen-max` | Nous Portal credits (Kimi CLI) | high |
-| `agent-relay-feed:nous-qwen-max-free` | Nous Portal free promotion (Kimi CLI) | high |
 | `agent-relay-feed:nous-glm54` | Nous Portal credits (Kimi CLI) | high |
 | `agent-relay-feed:nous-glm53` | Nous Portal credits (Kimi CLI) | high |
 | `agent-relay-feed:nous-glm53-flash` | Nous Portal credits (Kimi CLI) | high |

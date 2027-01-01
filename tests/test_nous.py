@@ -171,6 +171,11 @@ class NousRunTests(unittest.TestCase):
         self.assertIn('use nous-deepseek-flash', str(caught.exception.code))
         self.assertNotIn('nous-deepseek-pro', D.PROFILES)
         self.assertNotIn('nous-deepseek-pro', [s['name'] for s in I.SPECS])
+        with self.assertRaises(SystemExit) as caught:     # its free promotion ended: Nous answered 404
+            self.run_job(profile='nous-qwen-max-free')
+        self.assertIn('use xkiro-qwen-max for free', str(caught.exception.code))
+        self.assertNotIn('nous-qwen-max-free', D.PROFILES)
+        self.assertNotIn('nous-qwen-max-free', [s['name'] for s in I.SPECS])
 
     def test_meta_has_its_own_kimi_home_prices_and_default_cap(self):
         jd, meta = self.run_job()
@@ -201,17 +206,23 @@ class NousRunTests(unittest.TestCase):
             self.run_job(approved='Sam')
         self.assertEqual(self.spawned, [])
 
+    def free_profile(self):
+        """A free-promotion profile (the real one was retired when its promotion ended; the model stays priced)."""
+        return patch.dict(D.PROFILES, {'nous-free-test': dict(backend='kimi', provider='nous', model='nous/qwen4-max-free',
+                                                              effort='high', label='Qwen4 Max free promo (Nous)')})
+
     def test_a_free_promotion_is_not_stopped_by_a_used_up_month_while_it_is_free(self):
         (self.td / N.LEDGER).write_text(json.dumps(dict(end=time.time(), total_cost_usd=25.5)) + '\n', encoding='utf-8')
         free_id = N.MODELS['nous/qwen4-max-free']['id']
+        self.enterContext(self.free_profile())
         with patch.object(N, 'live_prices', return_value={free_id: (0.0, 0.0, 0.0)}):
-            _jd, meta = self.run_job(profile='nous-qwen-max-free')
+            _jd, meta = self.run_job(profile='nous-free-test')
         self.assertEqual(meta['prices'], [0.0, 0.0, 0.0])
         self.assertEqual(meta['max_usd'], 3.0)                      # still capped, in case the price changes
         for live in ({free_id: (1e-6, 0.0, 2e-6)}, {}):             # the promotion ended, or the list is unreadable
             with self.subTest(live=live), patch.object(N, 'live_prices', return_value=live), \
                  self.assertRaises(SystemExit) as stop:
-                self.run_job(profile='nous-qwen-max-free')
+                self.run_job(profile='nous-free-test')
             self.assertIn('budget', str(stop.exception))
         with patch.object(N, 'live_prices', return_value={}):     # unreadable list: counted at the paid prices
             self.assertEqual(N.prices_for('nous/qwen4-max-free'), list(N.MODELS['nous/qwen4-max']['prices']))
@@ -243,6 +254,43 @@ class NousRunTests(unittest.TestCase):
         self.assertIn('NOUS COST (USD)', out.getvalue())
         self.assertIn('(cap $3)', out.getvalue())
         self.assertTrue(D.nous_line().startswith('NOUS PORTAL: $'))
+
+
+    def test_a_402_says_the_credits_are_used_up_and_holds_paid_jobs_until_cleared(self):
+        jd, meta = self.run_job()
+        status = dict(state='running', started=time.time())
+        (self.td / 'agents' / 'nous-glm53' / 'reports').mkdir(parents=True, exist_ok=True)
+        (jd / 'events.jsonl').write_text('', encoding='utf-8')
+        (jd / 'stderr.log').write_text('Error: failed to run prompt: provider.api_error: 402 status code (no body)\n',
+                                       encoding='utf-8')
+        with patch.object(D.notify, 'send', return_value=[]), patch.object(D, 'nous_spend', return_value=0.17):
+            D.finalize(jd, meta, status, None, 1)
+        saved = json.loads((jd / 'status.json').read_text())
+        self.assertEqual(saved['state'], 'failed')
+        self.assertTrue(saved['errors'][0].startswith('NOUS CREDITS USED UP: Nous Portal answered 402'))
+        with self.assertRaises(SystemExit) as stop:                  # held before it starts, with when and where
+            self.run_job()
+        self.assertIn('credits are used up', str(stop.exception.code))
+        self.assertIn(jd.name, str(stop.exception.code))
+        self.assertIn('CREDITS USED UP since', D.nous_line())
+        free_id = N.MODELS['nous/qwen4-max-free']['id']
+        with self.free_profile(), patch.object(N, 'live_prices', return_value={free_id: (0.0, 0.0, 0.0)}):
+            self.run_job(profile='nous-free-test')                  # a free promotion still starts
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            D.cmd_nous_credit(SimpleNamespace(clear=True))
+        self.assertIn('CLEARED', out.getvalue())
+        self.run_job()                                               # paid jobs start again
+
+    def test_the_hold_ends_when_the_month_turns_and_other_failures_do_not_set_it(self):
+        D.mark_nous_credit_out('j-old', now=time.mktime((2026, 11, 30, 23, 0, 0, 0, 0, -1)))
+        self.assertIsNone(D.nous_credit_out(now=time.mktime((2026, 12, 1, 9, 0, 0, 0, 0, -1))))
+        self.assertTrue(D.nous_credit_out(now=time.mktime((2026, 11, 30, 23, 30, 0, 0, 0, -1))))
+        for text in ('provider.api_error: 402 status code (no body)', 'HTTP 402 Payment Required',
+                     'insufficient credit on this account'):
+            self.assertTrue(D.NOUS_NO_CREDIT.search(text), text)
+        for text in ('provider.api_error: 404 status code (no body)', 'read 4020 bytes', 'line 402: syntax error'):
+            self.assertFalse(D.NOUS_NO_CREDIT.search(text), text)
 
 
 if __name__ == '__main__':
