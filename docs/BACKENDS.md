@@ -258,6 +258,7 @@ All forty-two relay variants come from one template:
 | `gpt-astra62-high` | `gpt-astra62-high` | high |
 | `gpt-astra63-med` | `gpt-astra63-med` | medium |
 | `gpt-astra63-high` | `gpt-astra63-high` | high |
+| `gpt-astra63-xhigh` | `gpt-astra63-xhigh` | xhigh |
 | `gpt-luna-med` | `gpt-luna-med` | medium |
 | `gpt-luna-high` | `gpt-luna-high` | high |
 | `kimi-k28` | `kimi-k28` | max |

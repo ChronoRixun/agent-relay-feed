@@ -90,6 +90,8 @@ PROFILES = {
                             label="GPT-6.3-Astra (medium)"),
     "gpt-astra63-high": dict(backend="codex", model="gpt-6.3-astra", effort="high",
                              label="GPT-6.3-Astra (high)"),
+    "gpt-astra63-xhigh": dict(backend="codex", model="gpt-6.3-astra", effort="xhigh",
+                              label="GPT-6.3-Astra (extra high)"),
     "gpt-luna-med": dict(backend="codex", model="gpt-6-luna", effort="medium",
                          label="GPT-6-Luna (medium)"),
     "gpt-luna-high": dict(backend="codex", model="gpt-6-luna", effort="high",

@@ -31,6 +31,10 @@ class InstallerTests(unittest.TestCase):
                 self.assertTrue(text.startswith('---\n'))
                 if spec['name'] == 'gpt-sol-high':
                     self.assertIn('run gpt-sol-med --effort high', text)
+                if spec['name'] == 'gpt-astra63-xhigh':       # 6.3 Astra at extra high: its own profile
+                    self.assertIn('run gpt-astra63-xhigh ', text)
+            self.assertEqual(I.PROFILES['gpt-astra63-xhigh'], dict(backend='codex', model='gpt-6.3-astra', effort='xhigh',
+                                                                   label='GPT-6.3-Astra (extra high)'))
             self.assertEqual(self.run_installer(home), 0)
 
     def test_modified_files_require_force_for_install_and_uninstall(self):
